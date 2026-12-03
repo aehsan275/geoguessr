@@ -1,0 +1,169 @@
+{
+  "clean_train_rows": 4894684,
+  "clean_test_rows": 209828,
+  "dropped_leakage_rows": 294,
+  "overlapping_ids": 0,
+  "leakage_km": {
+    "min": 1.0003,
+    "p1": 1.0202,
+    "p5": 1.1368,
+    "median": 4.0117
+  },
+  "splits": {
+    "train_1m": {
+      "rows": 1000000,
+      "unique_countries": 222,
+      "max_country_share": 0.045,
+      "top10_countries": {
+        "US": {
+          "count": 45000,
+          "share": 0.045
+        },
+        "DE": {
+          "count": 42589,
+          "share": 0.0426
+        },
+        "FR": {
+          "count": 39222,
+          "share": 0.0392
+        },
+        "RU": {
+          "count": 36957,
+          "share": 0.037
+        },
+        "JP": {
+          "count": 35414,
+          "share": 0.0354
+        },
+        "AU": {
+          "count": 29626,
+          "share": 0.0296
+        },
+        "BR": {
+          "count": 26813,
+          "share": 0.0268
+        },
+        "GB": {
+          "count": 26417,
+          "share": 0.0264
+        },
+        "SE": {
+          "count": 25629,
+          "share": 0.0256
+        },
+        "IT": {
+          "count": 23304,
+          "share": 0.0233
+        }
+      }
+    },
+    "val_200": {
+      "rows": 200,
+      "unique_countries": 64,
+      "max_country_share": 0.04,
+      "top10_countries": {
+        "IN": {
+          "count": 8,
+          "share": 0.04
+        },
+        "RU": {
+          "count": 8,
+          "share": 0.04
+        },
+        "BR": {
+          "count": 8,
+          "share": 0.04
+        },
+        "US": {
+          "count": 8,
+          "share": 0.04
+        },
+        "MX": {
+          "count": 8,
+          "share": 0.04
+        },
+        "CA": {
+          "count": 8,
+          "share": 0.04
+        },
+        "AU": {
+          "count": 8,
+          "share": 0.04
+        },
+        "AR": {
+          "count": 7,
+          "share": 0.035
+        },
+        "CN": {
+          "count": 7,
+          "share": 0.035
+        },
+        "KZ": {
+          "count": 5,
+          "share": 0.025
+        }
+      }
+    },
+    "test_5000": {
+      "rows": 5000,
+      "unique_countries": 214,
+      "max_country_share": 0.03,
+      "top10_countries": {
+        "AU": {
+          "count": 150,
+          "share": 0.03
+        },
+        "US": {
+          "count": 150,
+          "share": 0.03
+        },
+        "RU": {
+          "count": 150,
+          "share": 0.03
+        },
+        "BR": {
+          "count": 146,
+          "share": 0.0292
+        },
+        "CA": {
+          "count": 138,
+          "share": 0.0276
+        },
+        "IN": {
+          "count": 107,
+          "share": 0.0214
+        },
+        "MX": {
+          "count": 88,
+          "share": 0.0176
+        },
+        "CN": {
+          "count": 83,
+          "share": 0.0166
+        },
+        "AR": {
+          "count": 82,
+          "share": 0.0164
+        },
+        "KZ": {
+          "count": 77,
+          "share": 0.0154
+        }
+      },
+      "frontier_100_rows": 100
+    }
+  },
+  "geocells": {
+    "count": 5000,
+    "unique_countries": 222,
+    "train_count_min": 1,
+    "train_count_median": 734.0,
+    "radius_p90_km_median": 28.44
+  },
+  "sha256": {
+    "train_1m.parquet": "4084032803c1c6391d6fcd4893f0ccbfd7b99aac8da1022ee9582fd7e2eb34d8",
+    "val_200.parquet": "748995d5d9e30bdcbb0ff33483325e1f33c96ce33ceb7e00321f3d194cd4b376",
+    "test_5000.parquet": "e812d0e09c776440b32b1a1cb59bc35ca0b942d6de6f2f70de8ed216b1bda5ce",
+    "geocells.parquet": "1a373d6c3fbfd807ae181d753f479ddeb41c45a8f701a4093f2c0141d7ec28f8"
+  }
+}
