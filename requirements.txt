@@ -1,0 +1,10 @@
+duckdb
+huggingface-hub
+numpy
+pandas
+pillow
+pyarrow
+pycountry
+pytest
+scikit-learn
+scipy

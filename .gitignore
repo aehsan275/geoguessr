@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+data/raw/
+data/splits/*.parquet
+*.jpg
+*.jpeg
+*.png
+*.tar
+.env
+AGENTS.md
+PLAN.md
