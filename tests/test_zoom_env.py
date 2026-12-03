@@ -1,6 +1,13 @@
+from PIL import Image, ImageDraw
 import pytest
 
-from detective.zoom_env import ZoomBox, parse_zoom_tag, validate_zoom_box
+from detective.zoom_env import (
+    ZoomBox,
+    crop_native_resolution,
+    parse_zoom_tag,
+    resize_turn1_view,
+    validate_zoom_box,
+)
 
 
 def test_parse_zoom_tag_valid_and_absent():
@@ -43,3 +50,29 @@ def test_parse_zoom_tag_invalid(text):
 def test_validate_zoom_box_bounds(box, expected):
     ok, _ = validate_zoom_box(box)
     assert ok is expected
+
+
+def test_crop_native_resolution_uses_full_pixels():
+    img = Image.new("RGB", (2000, 1000), color=(0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Paint a bright green marker inside x=[1000, 1400], y=[200, 500] -> normalized [500, 200, 700, 500]
+    draw.rectangle([1000, 200, 1399, 499], fill=(0, 255, 0))
+
+    crop = crop_native_resolution(img, ZoomBox(500, 200, 700, 500))
+    assert crop.size == (400, 300)
+    assert crop.getpixel((0, 0)) == (0, 255, 0)
+    assert crop.getpixel((399, 299)) == (0, 255, 0)
+
+
+def test_crop_enforces_min_px_and_resize_preserves_aspect():
+    tiny = Image.new("RGB", (100, 80), color=(10, 20, 30))
+    crop = crop_native_resolution(tiny, ZoomBox(490, 490, 510, 510), min_px=32)
+    assert crop.size == (32, 32)
+
+    wide = Image.new("RGB", (2240, 1120))
+    view = resize_turn1_view(wide, max_side=560)
+    assert view.size == (560, 280)
+
+    small = Image.new("RGB", (400, 300))
+    assert resize_turn1_view(small, max_side=560).size == (400, 300)
+

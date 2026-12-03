@@ -3,6 +3,8 @@ import json
 import math
 import re
 
+from PIL import Image
+
 ZOOM_TAG_RE = re.compile(r"<zoom>(.*?)</zoom>", re.DOTALL | re.IGNORECASE)
 
 
@@ -59,3 +61,39 @@ def validate_zoom_box(
     if area < min_area_frac - 1e-12 or area > max_area_frac + 1e-12:
         return False, f"zoom area {area:.3f} outside [{min_area_frac:.2f}, {max_area_frac:.2f}]"
     return True, None
+
+
+def _clamp_span(start: int, end: int, limit: int, min_span: int) -> tuple[int, int]:
+    start = max(0, min(start, limit))
+    end = max(start, min(end, limit))
+    span = min(min_span, limit)
+    if end - start < span:
+        center = (start + end) // 2
+        start = max(0, min(center - span // 2, limit - span))
+        end = start + span
+    return start, end
+
+
+def crop_native_resolution(image: Image.Image, box: ZoomBox, min_px: int = 32) -> Image.Image:
+    """Crop normalized [0, 1000] bbox from the full native-resolution image."""
+    w, h = image.size
+    left = round((box.x1 / 1000.0) * w)
+    top = round((box.y1 / 1000.0) * h)
+    right = round((box.x2 / 1000.0) * w)
+    bottom = round((box.y2 / 1000.0) * h)
+
+    left, right = _clamp_span(left, right, w, min_px)
+    top, bottom = _clamp_span(top, bottom, h, min_px)
+    return image.crop((left, top, right, bottom))
+
+
+def resize_turn1_view(image: Image.Image, max_side: int = 560) -> Image.Image:
+    """Downscale image preserving aspect ratio for Turn 1 overview."""
+    w, h = image.size
+    longest = max(w, h)
+    if longest <= max_side:
+        return image.copy()
+    scale = max_side / float(longest)
+    new_size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    return image.resize(new_size, Image.Resampling.LANCZOS)
+
