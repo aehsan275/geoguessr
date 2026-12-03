@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
@@ -18,9 +19,20 @@ from data.build_geocells import assign_geocells, fit_geocells
 WANTED_COLUMNS = ("id", "latitude", "longitude", "country", "region", "sub-region", "city")
 
 
+def _prefer_ipv4() -> None:
+    """Filter DNS results to IPv4 so stalled IPv6 CDN routes are skipped."""
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+
+    socket.getaddrinfo = _ipv4_getaddrinfo
+
+
 def download_metadata(raw_dir: Path = Path("data/raw")) -> tuple[Path, Path]:
     """Download OSV-5M train.csv and test.csv into `raw_dir`."""
     raw_dir.mkdir(parents=True, exist_ok=True)
+    _prefer_ipv4()
     train_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="train.csv", repo_type="dataset", local_dir=str(raw_dir)))
     test_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="test.csv", repo_type="dataset", local_dir=str(raw_dir)))
     return train_path, test_path
