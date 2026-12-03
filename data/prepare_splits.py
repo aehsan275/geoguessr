@@ -15,10 +15,11 @@ from data.build_geocells import assign_geocells, fit_geocells
 WANTED_COLUMNS = ("id", "latitude", "longitude", "country", "region", "sub-region", "city")
 
 
-def download_metadata() -> tuple[Path, Path]:
-    """Download OSV-5M train.csv and test.csv into the Hugging Face cache."""
-    train_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="train.csv", repo_type="dataset"))
-    test_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="test.csv", repo_type="dataset"))
+def download_metadata(raw_dir: Path = Path("data/raw")) -> tuple[Path, Path]:
+    """Download OSV-5M train.csv and test.csv into `raw_dir`."""
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    train_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="train.csv", repo_type="dataset", local_dir=str(raw_dir)))
+    test_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="test.csv", repo_type="dataset", local_dir=str(raw_dir)))
     return train_path, test_path
 
 
@@ -251,16 +252,19 @@ def _sha256_file(path: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare stratified OSV-5M splits and 5,000 geocells.")
+    parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output-dir", type=Path, default=Path("data/splits"))
-    parser.add_argument("--download-only", action="store_true", help="Only fetch CSVs into HF cache")
-    parser.add_argument("--local-only", action="store_true", help="Use cached CSVs without network calls")
+    parser.add_argument("--download-only", action="store_true", help="Only fetch CSVs into raw_dir")
+    parser.add_argument("--local-only", action="store_true", help="Read cached CSVs from raw_dir without network calls")
     args = parser.parse_args()
 
     if args.local_only:
-        train_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="train.csv", repo_type="dataset", local_files_only=True))
-        test_path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename="test.csv", repo_type="dataset", local_files_only=True))
+        train_path = args.raw_dir / "train.csv"
+        test_path = args.raw_dir / "test.csv"
+        if not (train_path.exists() and test_path.exists()):
+            raise FileNotFoundError(f"Expected {train_path} and {test_path}; run without --local-only first")
     else:
-        train_path, test_path = download_metadata()
+        train_path, test_path = download_metadata(args.raw_dir)
         if args.download_only:
             print(f"Cached metadata:\n  train: {train_path}\n  test:  {test_path}")
             return
