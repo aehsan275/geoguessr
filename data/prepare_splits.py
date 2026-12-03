@@ -1,7 +1,10 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 import duckdb
 from huggingface_hub import hf_hub_download
