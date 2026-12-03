@@ -206,13 +206,13 @@ def assign_geocells(df: pd.DataFrame, geocells_df: pd.DataFrame) -> pd.DataFrame
     return out
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Fit country-scoped spherical geocells.")
     parser.add_argument("--input", required=True, help="Parquet file with latitude, longitude, country_iso2")
     parser.add_argument("--output", default="data/splits/geocells.parquet")
     parser.add_argument("--total-cells", type=int, default=5000)
     parser.add_argument("--min-cell-size", type=int, default=50)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     df = pd.read_parquet(args.input)
     geocells = fit_geocells(df, total_cells=args.total_cells, min_cell_size=args.min_cell_size)

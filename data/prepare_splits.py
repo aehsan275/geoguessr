@@ -282,13 +282,13 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Prepare stratified OSV-5M splits and 5,000 geocells.")
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output-dir", type=Path, default=Path("data/splits"))
     parser.add_argument("--download-only", action="store_true", help="Only fetch CSVs into raw_dir")
     parser.add_argument("--local-only", action="store_true", help="Read cached CSVs from raw_dir without network calls")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.local_only:
         train_path = args.raw_dir / "train.csv"
