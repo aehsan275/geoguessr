@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -16,36 +15,22 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from common.geo import EARTH_RADIUS_KM, latlon_to_xyz, normalize_country_iso2
-from data.build_geocells import assign_geocells, fit_geocells
+from data.build_geocells import allocate_tempered_budget, assign_geocells, fit_geocells
 
 WANTED_COLUMNS = ("id", "latitude", "longitude", "country", "region", "sub-region", "city")
 
 
-def _prefer_ipv4() -> None:
-    """Filter DNS results to IPv4 so stalled IPv6 CDN routes are skipped."""
-    orig_getaddrinfo = socket.getaddrinfo
-
-    def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-        return orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
-
-    socket.getaddrinfo = _ipv4_getaddrinfo
-
-
 def _download_file(filename: str, raw_dir: Path) -> Path:
     dest = raw_dir / filename
-    if dest.exists() and dest.stat().st_size > 0 and not (raw_dir / f"{filename}.part").exists():
+    part = raw_dir / f"{filename}.part"
+    if dest.exists() and dest.stat().st_size > 0 and not part.exists():
         return dest
     curl_bin = shutil.which("curl.exe") or shutil.which("curl")
     if curl_bin:
         url = hf_hub_url(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset")
-        part = raw_dir / f"{filename}.part"
-        subprocess.run(
-            [curl_bin, "-4", "-L", "--fail", "--retry", "3", "-C", "-", "-o", str(part), url],
-            check=True,
-        )
+        subprocess.run([curl_bin, "-4", "-L", "--fail", "--retry", "3", "-C", "-", "-o", str(part), url], check=True)
         part.replace(dest)
         return dest
-    _prefer_ipv4()
     return Path(hf_hub_download(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset", local_dir=str(raw_dir)))
 
 
@@ -56,7 +41,7 @@ def download_metadata(raw_dir: Path = Path("data/raw")) -> tuple[Path, Path]:
 
 
 def load_osv5m_csv(csv_path: Path) -> pd.DataFrame:
-    """Read required OSV-5M metadata columns via DuckDB with low memory overhead."""
+    """Read required OSV-5M metadata columns via DuckDB."""
     con = duckdb.connect()
     try:
         path_str = str(csv_path)
@@ -87,47 +72,9 @@ def clean_metadata_frame(df: pd.DataFrame) -> pd.DataFrame:
     out = out.loc[valid_geo].copy()
     out["id"] = out["id"].astype(str).str.strip()
 
-    unique_countries = out["country"].dropna().unique()
-    country_map = {raw: normalize_country_iso2(str(raw)) for raw in unique_countries}
+    country_map = {raw: normalize_country_iso2(str(raw)) for raw in out["country"].dropna().unique()}
     out["country_iso2"] = out["country"].map(country_map)
-    out = out.loc[out["country_iso2"].notna()].copy()
-    return out.reset_index(drop=True)
-
-
-def _allocate_tempered_counts(
-    counts: dict[str, int],
-    target_size: int,
-    alpha: float,
-    max_per_country: int,
-) -> dict[str, int]:
-    countries = sorted(counts)
-    caps = {c: min(counts[c], max_per_country) for c in countries}
-    goal = min(target_size, sum(caps.values()))
-    alloc = {c: 0 for c in countries}
-    remaining = goal
-
-    while remaining > 0:
-        free = [c for c in countries if alloc[c] < caps[c]]
-        if not free:
-            break
-        weights = np.array([counts[c] ** alpha for c in free], dtype=np.float64)
-        quotas = (weights / weights.sum()) * remaining
-        added = np.minimum(np.floor(quotas).astype(int), [caps[c] - alloc[c] for c in free])
-        for c, add in zip(free, added):
-            alloc[c] += int(add)
-            remaining -= int(add)
-        if remaining == 0:
-            break
-        if added.sum() == 0:
-            order = sorted(
-                range(len(free)),
-                key=lambda i: (-(quotas[i] - np.floor(quotas[i])), free[i]),
-            )
-            for idx in order[:remaining]:
-                c = free[idx]
-                alloc[c] += 1
-                remaining -= 1
-    return alloc
+    return out.loc[out["country_iso2"].notna()].reset_index(drop=True)
 
 
 def stratified_sample_indices(
@@ -139,7 +86,8 @@ def stratified_sample_indices(
 ) -> np.ndarray:
     """Draw deterministic temperature-tempered per-country sample positions."""
     counts = df["country_iso2"].value_counts().to_dict()
-    alloc = _allocate_tempered_counts(counts, target_size=target_size, alpha=alpha, max_per_country=max_per_country)
+    caps = {c: min(n, max_per_country) for c, n in counts.items()}
+    alloc = allocate_tempered_budget(counts, caps, target_size, alpha)
     rng = np.random.default_rng(seed)
 
     chosen = []
@@ -148,10 +96,7 @@ def stratified_sample_indices(
         if q_c <= 0:
             continue
         pos = df.index.get_indexer(grp_idx)
-        if q_c >= len(pos):
-            chosen.append(pos)
-        else:
-            chosen.append(rng.choice(pos, size=q_c, replace=False))
+        chosen.append(pos if q_c >= len(pos) else rng.choice(pos, size=q_c, replace=False))
     if not chosen:
         return np.empty(0, dtype=np.int64)
     all_pos = np.concatenate(chosen)
@@ -166,10 +111,8 @@ def nearest_train_distance_km(
     eval_lon: np.ndarray,
 ) -> np.ndarray:
     """Exact great-circle nearest-neighbor distance (km) from eval points to train."""
-    tx, ty, tz = latlon_to_xyz(train_lat, train_lon)
-    ex, ey, ez = latlon_to_xyz(eval_lat, eval_lon)
-    tree = cKDTree(np.column_stack((tx, ty, tz)))
-    chord, _ = tree.query(np.column_stack((ex, ey, ez)), workers=-1)
+    tree = cKDTree(np.column_stack(latlon_to_xyz(train_lat, train_lon)))
+    chord, _ = tree.query(np.column_stack(latlon_to_xyz(eval_lat, eval_lon)), workers=-1)
     return 2.0 * EARTH_RADIUS_KM * np.arcsin(np.minimum(1.0, chord * 0.5))
 
 
@@ -200,9 +143,7 @@ def build_splits_from_frames(
     """Clean splits, verify spatial separation, fit geocells, and assemble manifest."""
     clean_train = clean_metadata_frame(train_df)
     clean_test = clean_metadata_frame(test_df)
-
-    train_ids = set(clean_train["id"])
-    clean_test = clean_test.loc[~clean_test["id"].isin(train_ids)].reset_index(drop=True)
+    clean_test = clean_test.loc[~clean_test["id"].isin(set(clean_train["id"]))].reset_index(drop=True)
 
     nn_km = nearest_train_distance_km(
         clean_train["latitude"].to_numpy(dtype=np.float64),
@@ -241,9 +182,11 @@ def build_splits_from_frames(
     assert set(test_split["id"]).isdisjoint(val_split["id"])
 
     geocells_df = fit_geocells(clean_train, total_cells=total_cells, min_cell_size=min_cell_size, seed=seed)
-    train_split = assign_geocells(train_split, geocells_df)
-    val_split = assign_geocells(val_split, geocells_df)
-    test_split = assign_geocells(test_split, geocells_df)
+    splits = {
+        "train_1m": assign_geocells(train_split, geocells_df),
+        "val_200": assign_geocells(val_split, geocells_df),
+        "test_5000": assign_geocells(test_split, geocells_df),
+    }
 
     eval_nn = np.concatenate([test_nn_km, val_nn_km])
     manifest = {
@@ -258,9 +201,12 @@ def build_splits_from_frames(
             "median": round(float(np.median(eval_nn)), 4) if len(eval_nn) else None,
         },
         "splits": {
-            "train_1m": _country_summary(train_split),
-            "val_200": _country_summary(val_split),
-            "test_5000": {**_country_summary(test_split), "frontier_100_rows": int(test_split["is_frontier_100"].sum())},
+            "train_1m": _country_summary(splits["train_1m"]),
+            "val_200": _country_summary(splits["val_200"]),
+            "test_5000": {
+                **_country_summary(splits["test_5000"]),
+                "frontier_100_rows": int(splits["test_5000"]["is_frontier_100"].sum()),
+            },
         },
         "geocells": {
             "count": int(len(geocells_df)),
@@ -270,7 +216,6 @@ def build_splits_from_frames(
             "radius_p90_km_median": round(float(geocells_df["radius_p90_km"].median()), 2),
         },
     }
-    splits = {"train_1m": train_split, "val_200": val_split, "test_5000": test_split}
     return splits, geocells_df, manifest
 
 
@@ -291,8 +236,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.local_only:
-        train_path = args.raw_dir / "train.csv"
-        test_path = args.raw_dir / "test.csv"
+        train_path, test_path = args.raw_dir / "train.csv", args.raw_dir / "test.csv"
         if not (train_path.exists() and test_path.exists()):
             raise FileNotFoundError(f"Expected {train_path} and {test_path}; run without --local-only first")
     else:
@@ -301,10 +245,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Cached metadata:\n  train: {train_path}\n  test:  {test_path}")
             return
 
-    train_raw = load_osv5m_csv(train_path)
-    test_raw = load_osv5m_csv(test_path)
-    splits, geocells_df, manifest = build_splits_from_frames(train_raw, test_raw)
-
+    splits, geocells_df, manifest = build_splits_from_frames(load_osv5m_csv(train_path), load_osv5m_csv(test_path))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     artifacts = {
         "train_1m.parquet": splits["train_1m"],
@@ -319,8 +260,7 @@ def main(argv: list[str] | None = None) -> None:
         sha256s[name] = _sha256_file(out_path)
     manifest["sha256"] = sha256s
 
-    manifest_path = args.output_dir / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (args.output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote splits, geocells, and manifest to {args.output_dir}")
 
 

@@ -20,7 +20,7 @@ class ZoomBox:
         return ((self.x2 - self.x1) * (self.y2 - self.y1)) / 1_000_000.0
 
 
-def _is_finite_number(value) -> bool:
+def is_finite_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -37,7 +37,7 @@ def parse_zoom_tag(text: str) -> tuple[ZoomBox | None, str | None]:
     except json.JSONDecodeError:
         return None, "invalid <zoom> JSON"
 
-    if not isinstance(coords, list) or len(coords) != 4 or not all(_is_finite_number(c) for c in coords):
+    if not isinstance(coords, list) or len(coords) != 4 or not all(is_finite_number(c) for c in coords):
         return None, "expected 4 finite numbers in <zoom>"
 
     return ZoomBox(float(coords[0]), float(coords[1]), float(coords[2]), float(coords[3])), None
