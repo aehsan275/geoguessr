@@ -3,7 +3,13 @@ import math
 import numpy as np
 import pytest
 
-from common.geo import geoguessr_score, haversine_km, latlon_to_xyz, xyz_to_latlon
+from common.geo import (
+    geoguessr_score,
+    haversine_km,
+    latlon_to_xyz,
+    normalize_country_iso2,
+    xyz_to_latlon,
+)
 
 
 def test_haversine_known_pairs():
@@ -40,3 +46,32 @@ def test_unit_sphere_roundtrip(lat, lon):
     lat2, lon2 = xyz_to_latlon(x, y, z)
     assert lat2 == pytest.approx(lat, abs=1e-9)
     assert lon2 == pytest.approx(lon, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("ca", "CA"),
+        ("CAN", "CA"),
+        ("UK", "GB"),
+        ("Great Britain", "GB"),
+        ("USA", "US"),
+        ("U.S.A.", "US"),
+        ("South Korea", "KR"),
+        ("Russia", "RU"),
+        ("Czechia", "CZ"),
+        ("Türkiye", "TR"),
+        ("Côte d'Ivoire", "CI"),
+        ("DR Congo", "CD"),
+        ("Kosovo", "XK"),
+        ("XK", "XK"),
+        ("Hong Kong", "HK"),
+        ("Macau", "MO"),
+        ("Unknownland", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_normalize_country_iso2(raw, expected):
+    assert normalize_country_iso2(raw) == expected
+

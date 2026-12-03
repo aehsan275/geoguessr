@@ -1,6 +1,74 @@
+import re
+
 import numpy as np
+import pycountry
 
 EARTH_RADIUS_KM = 6371.0088
+
+COUNTRY_ALIASES = {
+    "uk": "GB",
+    "great britain": "GB",
+    "england": "GB",
+    "scotland": "GB",
+    "wales": "GB",
+    "northern ireland": "GB",
+    "usa": "US",
+    "u s a": "US",
+    "u s": "US",
+    "united states of america": "US",
+    "uae": "AE",
+    "south korea": "KR",
+    "republic of korea": "KR",
+    "korea south": "KR",
+    "north korea": "KP",
+    "korea north": "KP",
+    "russia": "RU",
+    "russian federation": "RU",
+    "czechia": "CZ",
+    "czech republic": "CZ",
+    "turkey": "TR",
+    "turkiye": "TR",
+    "türkiye": "TR",
+    "taiwan": "TW",
+    "vietnam": "VN",
+    "iran": "IR",
+    "bolivia": "BO",
+    "venezuela": "VE",
+    "tanzania": "TZ",
+    "moldova": "MD",
+    "laos": "LA",
+    "syria": "SY",
+    "palestine": "PS",
+    "kosovo": "XK",
+    "xk": "XK",
+    "ivory coast": "CI",
+    "cote d ivoire": "CI",
+    "côte d ivoire": "CI",
+    "dr congo": "CD",
+    "drc": "CD",
+    "democratic republic of the congo": "CD",
+    "congo kinshasa": "CD",
+    "republic of the congo": "CG",
+    "congo brazzaville": "CG",
+    "cape verde": "CV",
+    "swaziland": "SZ",
+    "eswatini": "SZ",
+    "macedonia": "MK",
+    "north macedonia": "MK",
+    "burma": "MM",
+    "myanmar": "MM",
+    "macau": "MO",
+    "macao": "MO",
+    "hong kong": "HK",
+    "brunei": "BN",
+    "vatican": "VA",
+    "vatican city": "VA",
+    "micronesia": "FM",
+    "curacao": "CW",
+    "curaçao": "CW",
+    "reunion": "RE",
+    "réunion": "RE",
+}
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -45,3 +113,32 @@ def xyz_to_latlon(x, y, z):
     if np.ndim(lat) == 0 and np.ndim(lon) == 0:
         return float(lat), float(lon)
     return lat, lon
+
+
+def _clean_country_key(raw: str) -> str:
+    cleaned = re.sub(r"[._,'’\-]+", " ", raw.strip().lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def normalize_country_iso2(raw: str | None) -> str | None:
+    """Resolve country names, ISO-3 codes, and GeoGuessr aliases to ISO-2."""
+    if raw is None or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+
+    key = _clean_country_key(text)
+    if key in COUNTRY_ALIASES:
+        return COUNTRY_ALIASES[key]
+
+    if len(text) == 2 and text.isascii() and text.isalpha():
+        code = text.upper()
+        if code == "XK" or pycountry.countries.get(alpha_2=code) is not None:
+            return code
+
+    try:
+        return pycountry.countries.lookup(text).alpha_2
+    except LookupError:
+        return None
+
