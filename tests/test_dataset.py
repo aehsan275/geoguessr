@@ -1,11 +1,12 @@
 import io
 import json
+from pathlib import Path
 import tarfile
 
 import numpy as np
 from PIL import Image
 
-from data.dataset import iter_tar_samples, iter_transformed_batches
+from data.dataset import iter_tar_samples, iter_transformed_batches, partition_shards_for_worker
 from data.transforms import SIGLIP_IMAGE_SIZE
 from instinct.smoke_test import main as smoke_main
 from instinct.smoke_test import run_smoke_test
@@ -80,5 +81,18 @@ def test_smoke_test_falls_back_to_test_5000_and_writes_json(tmp_path):
     saved = json.loads(out_json.read_text(encoding="utf-8"))
     assert saved["batches"] == 2
     assert saved["images"] == 4
+
+
+def test_partition_shards_for_worker_covers_all_and_varies_by_seed():
+    shards = [Path(f"s_{i:02d}.tar") for i in range(12)]
+    w0 = partition_shards_for_worker(shards, 0, 3, shuffle=True, seed=10)
+    w1 = partition_shards_for_worker(shards, 1, 3, shuffle=True, seed=10)
+    w2 = partition_shards_for_worker(shards, 2, 3, shuffle=True, seed=10)
+    assert len(w0) == len(w1) == len(w2) == 4
+    assert set(w0) | set(w1) | set(w2) == set(shards)
+    assert not (set(w0) & set(w1))
+
+    w0_next = partition_shards_for_worker(shards, 0, 3, shuffle=True, seed=11)
+    assert w0_next != w0
 
 

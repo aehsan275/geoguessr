@@ -105,6 +105,24 @@ def iter_transformed_batches(
         yield _collate_batch(batch)
 
 
+def partition_shards_for_worker(
+    tar_paths: list[Path],
+    worker_id: int,
+    num_workers: int,
+    shuffle: bool = False,
+    seed: int = 42,
+) -> list[Path]:
+    """Deterministically shuffle shards (when `shuffle=True`) before slicing per worker."""
+    paths = list(tar_paths)
+    if shuffle and len(paths) > 1:
+        rng = np.random.default_rng(seed)
+        perm = rng.permutation(len(paths))
+        paths = [paths[int(i)] for i in perm]
+    if num_workers <= 1:
+        return paths
+    return paths[worker_id::num_workers]
+
+
 def make_torch_dataloader(
     tar_paths: list[Path],
     batch_size: int,
@@ -113,20 +131,28 @@ def make_torch_dataloader(
     shuffle_buffer: int = 0,
     num_workers: int = 4,
     seed: int = 42,
+    prefetch_factor: int = 2,
+    drop_last: bool = False,
 ):
     """Build a multi-worker PyTorch DataLoader over packed `.tar` shards."""
     import torch
     from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
     class _ShardDataset(IterableDataset):
+        def __init__(self) -> None:
+            self.epoch = 0
+
         def __iter__(self):
             info = get_worker_info()
+            epoch_seed = seed + self.epoch
             if info is None:
-                worker_paths = list(tar_paths)
-                worker_seed = seed
+                worker_paths = partition_shards_for_worker(tar_paths, 0, 1, shuffle=train, seed=epoch_seed)
+                worker_seed = epoch_seed
             else:
-                worker_paths = list(tar_paths)[info.id :: info.num_workers]
-                worker_seed = seed + info.id
+                worker_paths = partition_shards_for_worker(
+                    tar_paths, info.id, info.num_workers, shuffle=train, seed=epoch_seed
+                )
+                worker_seed = epoch_seed + info.id
             rng = np.random.default_rng(worker_seed)
             for img, meta in iter_tar_samples(
                 worker_paths, shuffle_shards=train, shuffle_buffer=shuffle_buffer, seed=worker_seed
@@ -147,10 +173,15 @@ def make_torch_dataloader(
         }
 
     eff_workers = min(num_workers, len(tar_paths)) if tar_paths else 0
+    kwargs = {}
+    if eff_workers > 0:
+        kwargs["prefetch_factor"] = prefetch_factor
     return DataLoader(
         _ShardDataset(),
         batch_size=batch_size,
         num_workers=eff_workers,
         collate_fn=_torch_collate,
         pin_memory=torch.cuda.is_available(),
+        drop_last=drop_last,
+        **kwargs,
     )
