@@ -1,0 +1,13 @@
+{
+  "val_200": {
+    "expected": 200,
+    "written": 200,
+    "tar": "/tmp/shards/val_200.tar"
+  },
+  "test_5000": {
+    "expected": 5000,
+    "written": 5000,
+    "tar": "/tmp/shards/test_5000.tar"
+  },
+  "skipped_corrupt": 0
+}

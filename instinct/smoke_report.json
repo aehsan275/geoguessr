@@ -1,0 +1,9 @@
+{
+  "device": "cuda",
+  "gpu_name": "NVIDIA A100-SXM4-40GB",
+  "bf16_supported": true,
+  "batches": 20,
+  "images": 640,
+  "elapsed_s": 11.374,
+  "imgs_per_sec": 56.27
+}
