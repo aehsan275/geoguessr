@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 0.3132,
+  "total_cad": 0.5696,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -22,6 +22,27 @@
       "elapsed_seconds": 698.0,
       "cost_cad": 0.0248,
       "timestamp_utc": "2026-12-04T07:28:48Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100-attempt1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 60.0,
+      "cost_cad": 0.0296,
+      "timestamp_utc": "2026-12-04T07:41:55Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100-attempt2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 60.0,
+      "cost_cad": 0.0296,
+      "timestamp_utc": "2026-12-04T07:52:10Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 400.0,
+      "cost_cad": 0.1972,
+      "timestamp_utc": "2026-12-04T08:05:13Z"
     }
   ]
 }
