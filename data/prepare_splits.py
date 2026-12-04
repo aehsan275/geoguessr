@@ -1,43 +1,26 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
-
-os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 import duckdb
-from huggingface_hub import hf_hub_download, hf_hub_url
 import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
 from common.geo import EARTH_RADIUS_KM, latlon_to_xyz, normalize_country_iso2
+from common.hf import download_hf_file
 from data.build_geocells import allocate_tempered_budget, assign_geocells, fit_geocells
 
 WANTED_COLUMNS = ("id", "latitude", "longitude", "country", "region", "sub-region", "city")
 
 
-def _download_file(filename: str, raw_dir: Path) -> Path:
-    dest = raw_dir / filename
-    part = raw_dir / f"{filename}.part"
-    if dest.exists() and dest.stat().st_size > 0 and not part.exists():
-        return dest
-    curl_bin = shutil.which("curl.exe") or shutil.which("curl")
-    if curl_bin:
-        url = hf_hub_url(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset")
-        subprocess.run([curl_bin, "-4", "-L", "--fail", "--retry", "3", "-C", "-", "-o", str(part), url], check=True)
-        part.replace(dest)
-        return dest
-    return Path(hf_hub_download(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset", local_dir=str(raw_dir)))
-
-
 def download_metadata(raw_dir: Path = Path("data/raw")) -> tuple[Path, Path]:
     """Download OSV-5M train.csv and test.csv into `raw_dir`."""
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    return _download_file("train.csv", raw_dir), _download_file("test.csv", raw_dir)
+    return (
+        download_hf_file("osv5m/osv5m", "train.csv", raw_dir / "train.csv"),
+        download_hf_file("osv5m/osv5m", "test.csv", raw_dir / "test.csv"),
+    )
 
 
 def load_osv5m_csv(csv_path: Path) -> pd.DataFrame:

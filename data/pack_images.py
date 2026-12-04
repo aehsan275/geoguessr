@@ -1,20 +1,15 @@
 import argparse
 import io
 import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import tarfile
 import zipfile
 
-os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-
-from huggingface_hub import hf_hub_download, hf_hub_url
 import pandas as pd
 from PIL import Image
 
-METADATA_FIELDS = ("id", "latitude", "longitude", "country_iso2", "geocell_id", "dlat", "dlon", "region")
+from common.hf import download_hf_file
+
 TEST_SHARD_COUNT = 5
 TRAIN_SHARD_COUNT = 98
 
@@ -117,22 +112,7 @@ def pack_zips_to_tar(zip_paths: list[Path], lookup: dict[str, dict], out_tar: Pa
 
 def download_osv5m_zip(split: str, shard_idx: int, work_dir: Path) -> Path:
     """Download `images/{split}/{shard_idx:02d}.zip` from `osv5m/osv5m` into `work_dir`."""
-    work_dir.mkdir(parents=True, exist_ok=True)
-    dest = work_dir / f"{split}_{shard_idx:02d}.zip"
-    part = work_dir / f"{split}_{shard_idx:02d}.zip.part"
-    if dest.exists() and dest.stat().st_size > 0 and not part.exists():
-        return dest
-
-    filename = f"images/{split}/{shard_idx:02d}.zip"
-    curl_bin = shutil.which("curl.exe") or shutil.which("curl")
-    if curl_bin:
-        url = hf_hub_url(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset")
-        subprocess.run([curl_bin, "-4", "-L", "--fail", "--retry", "3", "-C", "-", "-o", str(part), url], check=True)
-        part.replace(dest)
-        return dest
-
-    path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset", local_dir=str(work_dir)))
-    return path
+    return download_hf_file("osv5m/osv5m", f"images/{split}/{shard_idx:02d}.zip", work_dir / f"{split}_{shard_idx:02d}.zip")
 
 
 def pack_eval_shards(

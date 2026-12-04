@@ -11,7 +11,8 @@ from data.transforms import SIGLIP_IMAGE_SIZE
 def _validate_batch(images, geocell_ids) -> int:
     if len(images.shape) != 4 or tuple(images.shape[1:]) != (3, SIGLIP_IMAGE_SIZE, SIGLIP_IMAGE_SIZE):
         raise AssertionError(f"Unexpected image batch shape: {tuple(images.shape)}")
-    if not bool(np.isfinite(images if isinstance(images, np.ndarray) else images.cpu().numpy()).all()):
+    img_np = images if isinstance(images, np.ndarray) else images.cpu().numpy()
+    if not bool(np.isfinite(img_np).all()):
         raise AssertionError("Non-finite pixel values in batch")
     g_arr = geocell_ids if isinstance(geocell_ids, np.ndarray) else geocell_ids.cpu().numpy()
     if g_arr.min() < 0 or g_arr.max() >= 5000:
@@ -34,52 +35,41 @@ def run_smoke_test(
     if not train_shards:
         train_shards = [val_shard]
 
-    use_torch = False
-    target_device = device
-    gpu_name = "cpu"
-    bf16_ok = False
+    use_torch, target_device, gpu_name, bf16_ok = False, "cpu", "cpu", False
     try:
         import torch
 
         use_torch = True
-        if device == "auto":
-            target_device = "cuda" if torch.cuda.is_available() else "cpu"
+        target_device = ("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device
         if target_device == "cuda":
             gpu_name = torch.cuda.get_device_name(0)
             bf16_ok = torch.cuda.is_bf16_supported()
     except ImportError:
-        target_device = "cpu"
+        pass
+
+    def _loader(paths: list[Path], train: bool, workers: int):
+        if use_torch:
+            return make_torch_dataloader(
+                paths, batch_size=batch_size, train=train, shuffle_buffer=64 if train else 0, num_workers=workers
+            )
+        return iter_transformed_batches(paths, batch_size=batch_size, train=train, shuffle_buffer=64 if train else 0)
 
     t0 = time.perf_counter()
     total_images = 0
     batches_seen = 0
+    for batch in _loader(train_shards, train=True, workers=num_workers):
+        imgs, gids = batch["images"], batch["geocell_ids"]
+        if target_device == "cuda":
+            imgs = imgs.to("cuda", non_blocking=True)
+            gids = gids.to("cuda", non_blocking=True)
+        total_images += _validate_batch(imgs, gids)
+        batches_seen += 1
+        if batches_seen >= num_batches:
+            break
 
-    if use_torch:
-        loader = make_torch_dataloader(
-            train_shards, batch_size=batch_size, train=True, shuffle_buffer=64, num_workers=num_workers
-        )
-        for batch in loader:
-            imgs = batch["images"]
-            gids = batch["geocell_ids"]
-            if target_device == "cuda":
-                imgs = imgs.to("cuda", non_blocking=True)
-                gids = gids.to("cuda", non_blocking=True)
-            total_images += _validate_batch(imgs, gids)
-            batches_seen += 1
-            if batches_seen >= num_batches:
-                break
-        if val_shard.exists():
-            val_batch = next(iter(make_torch_dataloader([val_shard], batch_size=batch_size, train=False, num_workers=0)))
-            _validate_batch(val_batch["images"], val_batch["geocell_ids"])
-    else:
-        for batch in iter_transformed_batches(train_shards, batch_size=batch_size, train=True, shuffle_buffer=64):
-            total_images += _validate_batch(batch["images"], batch["geocell_ids"])
-            batches_seen += 1
-            if batches_seen >= num_batches:
-                break
-        if val_shard.exists():
-            val_batch = next(iter_transformed_batches([val_shard], batch_size=batch_size, train=False))
-            _validate_batch(val_batch["images"], val_batch["geocell_ids"])
+    if val_shard.exists():
+        val_batch = next(iter(_loader([val_shard], train=False, workers=0)))
+        _validate_batch(val_batch["images"], val_batch["geocell_ids"])
 
     elapsed = max(1e-6, time.perf_counter() - t0)
     return {
