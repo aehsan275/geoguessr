@@ -5,8 +5,10 @@ import zipfile
 
 import pandas as pd
 from PIL import Image
+import pytest
 
 from data.pack_images import load_split_lookup, pack_eval_shards, pack_train_shards, pack_zips_to_tar
+from infra.budget import BudgetExceededError, BudgetWatchdog
 
 
 def _jpeg_bytes(color: tuple[int, int, int], size=(64, 48)) -> bytes:
@@ -101,4 +103,54 @@ def test_pack_eval_and_resumable_train_shards(tmp_path, monkeypatch):
     assert train_manifest["shards"]["00"]["status"] == "skipped_existing"
     assert train_manifest["shards"]["01"]["status"] == "packed"
     assert train_manifest["written_in_run"] == 1
+
+
+def test_pack_train_parallel_gcs_skip_and_budget_abort(tmp_path, monkeypatch):
+    splits_dir = tmp_path / "splits"
+    splits_dir.mkdir()
+    _make_split_parquet(splits_dir / "train_1m.parquet", ["tr0", "tr1", "tr2"])
+
+    zips_dir = tmp_path / "mock_zips"
+    zips_dir.mkdir()
+    for idx in range(3):
+        with zipfile.ZipFile(zips_dir / f"train_{idx:02d}.zip", "w") as zf:
+            zf.writestr(f"tr{idx}.jpg", _jpeg_bytes((50 * idx, 100, 150)))
+
+    monkeypatch.setattr(
+        "data.pack_images.download_osv5m_zip",
+        lambda split, idx, work_dir: zips_dir / f"{split}_{idx:02d}.zip",
+    )
+    uploaded = []
+    monkeypatch.setattr("data.pack_images._list_remote_shards", lambda gcs_dir: {"train_1m_00.tar"})
+    monkeypatch.setattr("data.pack_images._upload_to_gcs", lambda local_path, gcs_dir: uploaded.append(local_path.name))
+
+    out_dir = tmp_path / "shards_gcs"
+    manifest = pack_train_shards(
+        splits_dir,
+        out_dir,
+        tmp_path / "work",
+        start=0,
+        end=3,
+        keep_zips=True,
+        workers=2,
+        gcs_out="gs://bucket/shards",
+        delete_local_after_upload=True,
+    )
+    assert manifest["shards"]["00"]["status"] == "skipped_remote"
+    assert manifest["shards"]["01"]["status"] == "packed"
+    assert manifest["shards"]["02"]["status"] == "packed"
+    assert set(uploaded) == {"train_1m_01.tar", "train_1m_02.tar"}
+    assert not (out_dir / "train_1m_01.tar").exists()
+
+    now = [0.0]
+
+    def clock():
+        now[0] += 3600.0
+        return now[0]
+
+    wd = BudgetWatchdog(hourly_usd=1.25, prior_spend_cad=0.0, run_cap_cad=1.0, clock=clock)
+    with pytest.raises(BudgetExceededError):
+        pack_train_shards(splits_dir, tmp_path / "shards_abort", tmp_path / "work", start=0, end=2, keep_zips=True, watchdog=wd)
+    aborted_manifest = json.loads((tmp_path / "shards_abort" / "train_pack_manifest.json").read_text(encoding="utf-8"))
+    assert aborted_manifest["aborted_for_budget"] is True
 
