@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 0.2884,
+  "total_cad": 0.3132,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -15,6 +15,13 @@
       "elapsed_seconds": 3900.0,
       "cost_cad": 0.1384,
       "timestamp_utc": "2026-12-04T07:11:12Z"
+    },
+    {
+      "label": "phase-1b-pack-train1m-part2",
+      "machine_type": "e2-standard-8",
+      "elapsed_seconds": 698.0,
+      "cost_cad": 0.0248,
+      "timestamp_utc": "2026-12-04T07:28:48Z"
     }
   ]
 }
