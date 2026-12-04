@@ -141,6 +141,8 @@ def train(args: argparse.Namespace) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
     if device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
         torch.cuda.reset_peak_memory_stats()
 
     table = load_geocell_table(args.geocells)
@@ -177,7 +179,6 @@ def train(args: argparse.Namespace) -> dict:
     best_val_score = -1.0
     latest_path = args.out_dir / "latest.pt"
     best_path = args.out_dir / "best.pt"
-    abort_path = args.out_dir / "abort_ckpt.pt"
 
     if args.resume:
         if not latest_path.exists():
@@ -202,24 +203,26 @@ def train(args: argparse.Namespace) -> dict:
         drop_last=True,
     )
 
-    def _save_ckpt(path: Path, epoch_idx: int) -> None:
-        torch.save(
-            {
-                "config": cfg.to_dict(),
-                "model": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "scheduler": scheduler.state_dict(),
-                "epoch": epoch_idx,
-                "global_step": global_step,
-                "best_val_score": best_val_score,
-            },
-            path,
-        )
+    def _save_ckpt(path: Path, epoch_idx: int, include_optimizer: bool = True) -> None:
+        payload = {
+            "config": cfg.to_dict(),
+            "model": model.state_dict(),
+            "epoch": epoch_idx,
+            "global_step": global_step,
+            "best_val_score": best_val_score,
+        }
+        if include_optimizer:
+            payload["optimizer"] = optimizer.state_dict()
+            payload["scheduler"] = scheduler.state_dict()
+        torch.save(payload, path)
+
+    eval_upload_s = 0.0
 
     def _run_eval(epoch_idx: int) -> dict | None:
-        nonlocal best_val_score
+        nonlocal best_val_score, eval_upload_s
         if not val_paths:
             return None
+        ev_t0 = time.perf_counter()
         metrics, _ = evaluate_model_on_tar(
             model,
             val_paths,
@@ -229,16 +232,17 @@ def train(args: argparse.Namespace) -> dict:
             device=device,
         )
         append_jsonl(log_path, {"event": "val", "epoch": epoch_idx, "step": global_step, **metrics})
-        _save_ckpt(latest_path, epoch_idx)
+        _save_ckpt(latest_path, epoch_idx, include_optimizer=True)
         sync_file_to_gcs(latest_path, args.gcs_out)
         if metrics["mean_score_5000"] > best_val_score:
             best_val_score = metrics["mean_score_5000"]
-            _save_ckpt(best_path, epoch_idx)
+            _save_ckpt(best_path, epoch_idx, include_optimizer=False)
             sync_file_to_gcs(best_path, args.gcs_out)
         sync_file_to_gcs(log_path, args.gcs_out)
+        eval_upload_s += time.perf_counter() - ev_t0
         return metrics
 
-    t0 = time.perf_counter()
+    train_t0 = time.perf_counter()
     images_seen = 0
     first_loss: float | None = None
     last_loss: float | None = None
@@ -247,9 +251,9 @@ def train(args: argparse.Namespace) -> dict:
     current_epoch = start_epoch
 
     def _on_abort() -> None:
-        _save_ckpt(abort_path, current_epoch)
+        _save_ckpt(latest_path, current_epoch, include_optimizer=True)
         append_jsonl(log_path, {"event": "budget_abort", "epoch": current_epoch, "step": global_step})
-        sync_file_to_gcs(abort_path, args.gcs_out)
+        sync_file_to_gcs(latest_path, args.gcs_out)
         sync_file_to_gcs(log_path, args.gcs_out)
 
     try:
@@ -293,6 +297,15 @@ def train(args: argparse.Namespace) -> dict:
 
                 if global_step % 10 == 0 or global_step == 1:
                     append_jsonl(log_path, {"event": "train", "epoch": epoch, "step": global_step, **stats})
+                if global_step % 50 == 0 or global_step == 1:
+                    pure_s = max(1e-6, (time.perf_counter() - train_t0) - eval_upload_s)
+                    vram = (torch.cuda.max_memory_allocated() / (1024**3)) if device == "cuda" else 0.0
+                    print(
+                        f"step={global_step}/{total_steps} loss={stats['loss']:.4f} "
+                        f"geo={stats['geocell_loss']:.4f} ctry={stats['country_loss']:.4f} "
+                        f"imgs/s={images_seen / pure_s:.1f} vram_gb={vram:.2f}",
+                        flush=True,
+                    )
 
                 if args.budget_check_steps > 0 and global_step % args.budget_check_steps == 0:
                     watchdog.check_or_abort(on_abort=_on_abort)
@@ -314,7 +327,7 @@ def train(args: argparse.Namespace) -> dict:
         aborted_for_budget = True
         print(f"ABORTED TRAINING: {exc}")
 
-    elapsed = max(1e-6, time.perf_counter() - t0)
+    elapsed = max(1e-6, (time.perf_counter() - train_t0) - eval_upload_s)
     peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024**3), 3) if device == "cuda" else 0.0
     summary = {
         "device": device,
