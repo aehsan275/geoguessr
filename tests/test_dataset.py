@@ -7,6 +7,7 @@ from PIL import Image
 
 from data.dataset import iter_tar_samples, iter_transformed_batches
 from data.transforms import SIGLIP_IMAGE_SIZE
+from instinct.smoke_test import run_smoke_test
 
 
 def _write_synthetic_tar(path, ids: list[str], geocell_offset: int = 0) -> None:
@@ -58,3 +59,14 @@ def test_iter_transformed_batches_shapes_and_alignment(tmp_path):
     assert batches[0]["geocell_ids"].tolist() == [100, 101]
     assert batches[2]["ids"] == ["e"]
     assert batches[2]["geocell_ids"].tolist() == [104]
+
+
+def test_smoke_test_cpu_on_synthetic_shards(tmp_path):
+    _write_synthetic_tar(tmp_path / "val_200.tar", ["v0", "v1"], geocell_offset=5)
+    _write_synthetic_tar(tmp_path / "train_1m_00.tar", ["t0", "t1", "t2", "t3"], geocell_offset=20)
+    report = run_smoke_test(tmp_path, batch_size=2, num_batches=2, device="cpu", num_workers=0)
+    assert report["device"] == "cpu"
+    assert report["batches"] == 2
+    assert report["images"] == 4
+    assert report["imgs_per_sec"] > 0.0
+
