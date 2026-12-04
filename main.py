@@ -1,11 +1,17 @@
 import sys
 
 from data.build_geocells import main as geocells_main
+from data.pack_images import main as pack_main
 from data.prepare_splits import main as splits_main
+from infra.gcp_vm import main as gcp_main
+from instinct.smoke_test import main as smoke_main
 
 COMMANDS = {
     "splits": splits_main,
     "geocells": geocells_main,
+    "pack": pack_main,
+    "smoke": smoke_main,
+    "gcp": gcp_main,
 }
 
 

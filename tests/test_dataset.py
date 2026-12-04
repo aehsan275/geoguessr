@@ -1,0 +1,72 @@
+import io
+import json
+import tarfile
+
+import numpy as np
+from PIL import Image
+
+from data.dataset import iter_tar_samples, iter_transformed_batches
+from data.transforms import SIGLIP_IMAGE_SIZE
+from instinct.smoke_test import run_smoke_test
+
+
+def _write_synthetic_tar(path, ids: list[str], geocell_offset: int = 0) -> None:
+    with tarfile.open(path, "w") as tf:
+        for i, img_id in enumerate(ids):
+            buf = io.BytesIO()
+            Image.new("RGB", (480, 320), ((30 * i) % 255, 100, 180)).save(buf, format="JPEG")
+            jpg_bytes = buf.getvalue()
+            meta = {
+                "id": img_id,
+                "latitude": 43.0 + 0.1 * i,
+                "longitude": -80.0 - 0.1 * i,
+                "country_iso2": "CA",
+                "geocell_id": geocell_offset + i,
+                "dlat": 0.01 * i,
+                "dlon": -0.01 * i,
+                "region": "Ontario",
+            }
+            meta_bytes = json.dumps(meta).encode("utf-8")
+            for name, payload in ((f"{img_id}.jpg", jpg_bytes), (f"{img_id}.json", meta_bytes)):
+                info = tarfile.TarInfo(name=name)
+                info.size = len(payload)
+                tf.addfile(info, io.BytesIO(payload))
+
+
+def test_iter_tar_samples_and_shuffle_buffer(tmp_path):
+    tar_a = tmp_path / "a.tar"
+    tar_b = tmp_path / "b.tar"
+    _write_synthetic_tar(tar_a, ["id0", "id1", "id2"], geocell_offset=0)
+    _write_synthetic_tar(tar_b, ["id3", "id4"], geocell_offset=10)
+
+    ordered = [meta["id"] for _, meta in iter_tar_samples([tar_a, tar_b])]
+    assert ordered == ["id0", "id1", "id2", "id3", "id4"]
+
+    shuf_1 = [meta["id"] for _, meta in iter_tar_samples([tar_a, tar_b], shuffle_shards=True, shuffle_buffer=3, seed=9)]
+    shuf_2 = [meta["id"] for _, meta in iter_tar_samples([tar_a, tar_b], shuffle_shards=True, shuffle_buffer=3, seed=9)]
+    assert shuf_1 == shuf_2
+    assert set(shuf_1) == set(ordered)
+
+
+def test_iter_transformed_batches_shapes_and_alignment(tmp_path):
+    tar_path = tmp_path / "eval.tar"
+    _write_synthetic_tar(tar_path, ["a", "b", "c", "d", "e"], geocell_offset=100)
+
+    batches = list(iter_transformed_batches([tar_path], batch_size=2, train=False))
+    assert [len(b["ids"]) for b in batches] == [2, 2, 1]
+    assert batches[0]["images"].shape == (2, 3, SIGLIP_IMAGE_SIZE, SIGLIP_IMAGE_SIZE)
+    assert batches[0]["images"].dtype == np.float32
+    assert batches[0]["geocell_ids"].tolist() == [100, 101]
+    assert batches[2]["ids"] == ["e"]
+    assert batches[2]["geocell_ids"].tolist() == [104]
+
+
+def test_smoke_test_cpu_on_synthetic_shards(tmp_path):
+    _write_synthetic_tar(tmp_path / "val_200.tar", ["v0", "v1"], geocell_offset=5)
+    _write_synthetic_tar(tmp_path / "train_1m_00.tar", ["t0", "t1", "t2", "t3"], geocell_offset=20)
+    report = run_smoke_test(tmp_path, batch_size=2, num_batches=2, device="cpu", num_workers=0)
+    assert report["device"] == "cpu"
+    assert report["batches"] == 2
+    assert report["images"] == 4
+    assert report["imgs_per_sec"] > 0.0
+
