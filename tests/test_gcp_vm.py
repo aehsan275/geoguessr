@@ -1,5 +1,6 @@
 import pytest
 
+from infra.budget import BudgetExceededError
 from infra.gcp_vm import (
     DEFAULT_GPU_IMAGE_FAMILY,
     build_bucket_cmd,
@@ -17,6 +18,16 @@ def test_estimate_cost_and_guardrail_cap():
 
     with pytest.raises(ValueError, match="exceeds max_cost_usd"):
         build_create_vm_cmd("gpu-box", "a2-highgpu-1g", max_minutes=60, max_cost_usd=0.70)
+
+    with pytest.raises(BudgetExceededError, match="400.00 CAD"):
+        build_create_vm_cmd(
+            "gpu-box",
+            "a2-highgpu-1g",
+            max_minutes=60,
+            max_cost_usd=50.0,
+            prior_spend_cad=399.0,
+            hard_cap_cad=999.0,
+        )
 
     with pytest.raises(ValueError, match="a2-"):
         build_create_vm_cmd("gpu-box", "a2-highgpu-1g", max_minutes=15, accelerator="type=nvidia-tesla-a100,count=1")
