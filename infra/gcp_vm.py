@@ -5,6 +5,7 @@ import subprocess
 DEFAULT_PROJECT = "project-7c68856f-e234-47cc-b2a"
 DEFAULT_REGION = "us-central1"
 DEFAULT_ZONE = "us-central1-a"
+DEFAULT_GPU_IMAGE_FAMILY = "pytorch-2-9-cu129-ubuntu-2404-nvidia-580"
 USD_TO_CAD = 1.42
 HOURLY_USD = {
     "c3-standard-8": 0.12,
@@ -28,11 +29,13 @@ def build_create_vm_cmd(
     max_minutes: int,
     max_cost_usd: float = 0.70,
     accelerator: str | None = None,
-    boot_disk_gb: int = 80,
+    boot_disk_gb: int = 100,
     project: str = DEFAULT_PROJECT,
     zone: str = DEFAULT_ZONE,
-    image_family: str = "pytorch-latest-gpu",
+    image_family: str = DEFAULT_GPU_IMAGE_FAMILY,
     image_project: str = "deeplearning-platform-release",
+    termination_action: str = "STOP",
+    startup_script_file: str | None = None,
 ) -> list[str]:
     """Build a cost-capped Spot `gcloud compute instances create` command."""
     est_usd = estimate_cost_usd(machine_type, max_minutes)
@@ -40,6 +43,8 @@ def build_create_vm_cmd(
         raise ValueError(
             f"Estimated cost ${est_usd:.2f} USD exceeds max_cost_usd=${max_cost_usd:.2f}; lower --max-minutes"
         )
+    if accelerator and machine_type.startswith("a2-"):
+        raise ValueError("a2-* machine types bundle A100 GPUs and must not specify --accelerator")
 
     cmd = [
         "gcloud",
@@ -51,7 +56,7 @@ def build_create_vm_cmd(
         f"--zone={zone}",
         f"--machine-type={machine_type}",
         "--provisioning-model=SPOT",
-        "--instance-termination-action=STOP",
+        f"--instance-termination-action={termination_action}",
         f"--max-run-duration={max_minutes}m",
         "--maintenance-policy=TERMINATE",
         f"--boot-disk-size={boot_disk_gb}GB",
@@ -61,6 +66,8 @@ def build_create_vm_cmd(
     ]
     if accelerator:
         cmd.append(f"--accelerator={accelerator}")
+    if startup_script_file:
+        cmd.append(f"--metadata-from-file=startup-script={startup_script_file}")
     return cmd
 
 

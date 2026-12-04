@@ -1,6 +1,7 @@
 import pytest
 
 from infra.gcp_vm import (
+    DEFAULT_GPU_IMAGE_FAMILY,
     build_bucket_cmd,
     build_create_vm_cmd,
     build_delete_vm_cmd,
@@ -16,17 +17,27 @@ def test_estimate_cost_and_guardrail_cap():
     with pytest.raises(ValueError, match="exceeds max_cost_usd"):
         build_create_vm_cmd("gpu-box", "a2-highgpu-1g", max_minutes=60, max_cost_usd=0.70)
 
+    with pytest.raises(ValueError, match="a2-"):
+        build_create_vm_cmd("gpu-box", "a2-highgpu-1g", max_minutes=15, accelerator="type=nvidia-tesla-a100,count=1")
+
     with pytest.raises(ValueError):
         estimate_cost_usd("unknown-vm", 10)
 
 
 def test_build_commands_include_spot_and_auto_stop():
-    cmd = build_create_vm_cmd("smoke-a100", "a2-highgpu-1g", max_minutes=15, accelerator="type=nvidia-tesla-a100,count=1")
+    cmd = build_create_vm_cmd(
+        "smoke-a100",
+        "a2-highgpu-1g",
+        max_minutes=15,
+        termination_action="DELETE",
+        startup_script_file="smoke.sh",
+    )
     joined = " ".join(cmd)
     assert "--provisioning-model=SPOT" in joined
-    assert "--instance-termination-action=STOP" in joined
+    assert "--instance-termination-action=DELETE" in joined
     assert "--max-run-duration=15m" in joined
-    assert "--accelerator=type=nvidia-tesla-a100,count=1" in joined
+    assert f"--image-family={DEFAULT_GPU_IMAGE_FAMILY}" in joined
+    assert "--metadata-from-file=startup-script=smoke.sh" in joined
 
     assert "buckets" in build_bucket_cmd("my-bucket")
     assert "stop" in build_stop_vm_cmd("smoke-a100")
