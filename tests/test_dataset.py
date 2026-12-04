@@ -7,6 +7,7 @@ from PIL import Image
 
 from data.dataset import iter_tar_samples, iter_transformed_batches
 from data.transforms import SIGLIP_IMAGE_SIZE
+from instinct.smoke_test import main as smoke_main
 from instinct.smoke_test import run_smoke_test
 
 
@@ -69,4 +70,15 @@ def test_smoke_test_cpu_on_synthetic_shards(tmp_path):
     assert report["batches"] == 2
     assert report["images"] == 4
     assert report["imgs_per_sec"] > 0.0
+
+
+def test_smoke_test_falls_back_to_test_5000_and_writes_json(tmp_path):
+    _write_synthetic_tar(tmp_path / "val_200.tar", ["v0", "v1"], geocell_offset=5)
+    _write_synthetic_tar(tmp_path / "test_5000.tar", ["te0", "te1", "te2", "te3"], geocell_offset=30)
+    out_json = tmp_path / "report.json"
+    smoke_main(["--shards-dir", str(tmp_path), "--batch-size", "2", "--num-batches", "2", "--device", "cpu", "--out-json", str(out_json)])
+    saved = json.loads(out_json.read_text(encoding="utf-8"))
+    assert saved["batches"] == 2
+    assert saved["images"] == 4
+
 

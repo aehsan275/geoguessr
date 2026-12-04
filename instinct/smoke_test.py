@@ -1,4 +1,5 @@
 import argparse
+import json
 from pathlib import Path
 import time
 
@@ -29,11 +30,15 @@ def run_smoke_test(
 ) -> dict:
     """Verify shard streaming, transform shapes, label ranges, and throughput."""
     train_shards = sorted(shards_dir.glob("train_1m_*.tar"))
+    test_shard = shards_dir / "test_5000.tar"
     val_shard = shards_dir / "val_200.tar"
-    if not train_shards and not val_shard.exists():
-        raise FileNotFoundError(f"No packed shards found in {shards_dir}")
     if not train_shards:
-        train_shards = [val_shard]
+        if test_shard.exists():
+            train_shards = [test_shard]
+        elif val_shard.exists():
+            train_shards = [val_shard]
+        else:
+            raise FileNotFoundError(f"No packed shards found in {shards_dir}")
 
     use_torch, target_device, gpu_name, bf16_ok = False, "cpu", "cpu", False
     try:
@@ -90,6 +95,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--num-batches", type=int, default=10)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--out-json", type=Path, default=None)
     args = parser.parse_args(argv)
 
     report = run_smoke_test(
@@ -99,6 +105,9 @@ def main(argv: list[str] | None = None) -> None:
         device=args.device,
         num_workers=args.num_workers,
     )
+    if args.out_json is not None:
+        args.out_json.parent.mkdir(parents=True, exist_ok=True)
+        args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Smoke test passed: {report}")
 
 
