@@ -1,13 +1,22 @@
+import argparse
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tarfile
 import zipfile
 
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
+from huggingface_hub import hf_hub_download, hf_hub_url
 import pandas as pd
 from PIL import Image
 
 METADATA_FIELDS = ("id", "latitude", "longitude", "country_iso2", "geocell_id", "dlat", "dlon", "region")
+TEST_SHARD_COUNT = 5
+TRAIN_SHARD_COUNT = 98
 
 
 def load_split_lookup(parquet_path: Path) -> dict[str, dict]:
@@ -49,6 +58,33 @@ def _add_bytes_to_tar(tar_out: tarfile.TarFile, name: str, payload: bytes) -> No
     tar_out.addfile(info, io.BytesIO(payload))
 
 
+def _route_zip_entries(
+    zip_path: Path,
+    targets: dict[str, tuple[dict[str, dict], tarfile.TarFile, set[str]]],
+) -> tuple[dict[str, int], int]:
+    counts = {name: 0 for name in targets}
+    skipped_corrupt = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for entry in zf.infolist():
+            if entry.is_dir() or not entry.filename.lower().endswith((".jpg", ".jpeg")):
+                continue
+            img_id = Path(entry.filename).stem
+            matched = [(name, tup) for name, tup in targets.items() if img_id in tup[0] and img_id not in tup[2]]
+            if not matched:
+                continue
+            raw_jpg = zf.read(entry)
+            if not is_valid_jpeg_bytes(raw_jpg):
+                skipped_corrupt += 1
+                continue
+            for name, (lookup, tar_out, seen) in matched:
+                meta_bytes = json.dumps(lookup[img_id], separators=(",", ":")).encode("utf-8")
+                _add_bytes_to_tar(tar_out, f"{img_id}.jpg", raw_jpg)
+                _add_bytes_to_tar(tar_out, f"{img_id}.json", meta_bytes)
+                seen.add(img_id)
+                counts[name] += 1
+    return counts, skipped_corrupt
+
+
 def extract_matching_from_zip(
     zip_path: Path,
     lookup: dict[str, dict],
@@ -56,29 +92,9 @@ def extract_matching_from_zip(
     seen_ids: set[str] | None = None,
 ) -> tuple[int, int]:
     """Copy matching `<id>.jpg` raw bytes and `<id>.json` metadata from `zip_path` into `tar_out`."""
-    written = 0
-    skipped_corrupt = 0
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        for entry in zf.infolist():
-            if entry.is_dir() or not entry.filename.lower().endswith((".jpg", ".jpeg")):
-                continue
-            img_id = Path(entry.filename).stem
-            meta = lookup.get(img_id)
-            if meta is None:
-                continue
-            if seen_ids is not None and img_id in seen_ids:
-                continue
-            raw_jpg = zf.read(entry)
-            if not is_valid_jpeg_bytes(raw_jpg):
-                skipped_corrupt += 1
-                continue
-            meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
-            _add_bytes_to_tar(tar_out, f"{img_id}.jpg", raw_jpg)
-            _add_bytes_to_tar(tar_out, f"{img_id}.json", meta_bytes)
-            if seen_ids is not None:
-                seen_ids.add(img_id)
-            written += 1
-    return written, skipped_corrupt
+    seen = seen_ids if seen_ids is not None else set()
+    counts, skipped_corrupt = _route_zip_entries(zip_path, {"out": (lookup, tar_out, seen)})
+    return counts["out"], skipped_corrupt
 
 
 def pack_zips_to_tar(zip_paths: list[Path], lookup: dict[str, dict], out_tar: Path) -> dict:
@@ -97,3 +113,132 @@ def pack_zips_to_tar(zip_paths: list[Path], lookup: dict[str, dict], out_tar: Pa
 
     part_tar.replace(out_tar)
     return {"written": total_written, "skipped_corrupt": total_corrupt, "tar": str(out_tar)}
+
+
+def download_osv5m_zip(split: str, shard_idx: int, work_dir: Path) -> Path:
+    """Download `images/{split}/{shard_idx:02d}.zip` from `osv5m/osv5m` into `work_dir`."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    dest = work_dir / f"{split}_{shard_idx:02d}.zip"
+    part = work_dir / f"{split}_{shard_idx:02d}.zip.part"
+    if dest.exists() and dest.stat().st_size > 0 and not part.exists():
+        return dest
+
+    filename = f"images/{split}/{shard_idx:02d}.zip"
+    curl_bin = shutil.which("curl.exe") or shutil.which("curl")
+    if curl_bin:
+        url = hf_hub_url(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset")
+        subprocess.run([curl_bin, "-4", "-L", "--fail", "--retry", "3", "-C", "-", "-o", str(part), url], check=True)
+        part.replace(dest)
+        return dest
+
+    path = Path(hf_hub_download(repo_id="osv5m/osv5m", filename=filename, repo_type="dataset", local_dir=str(work_dir)))
+    return path
+
+
+def pack_eval_shards(
+    splits_dir: Path,
+    out_dir: Path,
+    work_dir: Path,
+    keep_zips: bool = False,
+    num_test_zips: int = TEST_SHARD_COUNT,
+) -> dict:
+    """Stream OSV-5M test zips once into `val_200.tar` and `test_5000.tar`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    val_out, test_out = out_dir / "val_200.tar", out_dir / "test_5000.tar"
+    if val_out.exists() and val_out.stat().st_size > 0 and test_out.exists() and test_out.stat().st_size > 0:
+        manifest_path = out_dir / "eval_pack_manifest.json"
+        if manifest_path.exists():
+            return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    val_lookup = load_split_lookup(splits_dir / "val_200.parquet")
+    test_lookup = load_split_lookup(splits_dir / "test_5000.parquet")
+    val_part = val_out.with_name("val_200.tar.part")
+    test_part = test_out.with_name("test_5000.tar.part")
+    val_seen: set[str] = set()
+    test_seen: set[str] = set()
+    corrupt_total = 0
+
+    with tarfile.open(val_part, "w") as val_tar, tarfile.open(test_part, "w") as test_tar:
+        targets = {
+            "val_200": (val_lookup, val_tar, val_seen),
+            "test_5000": (test_lookup, test_tar, test_seen),
+        }
+        for idx in range(num_test_zips):
+            zp = download_osv5m_zip("test", idx, work_dir)
+            _, corrupt = _route_zip_entries(zp, targets)
+            corrupt_total += corrupt
+            if not keep_zips and zp.exists():
+                zp.unlink()
+
+    val_part.replace(val_out)
+    test_part.replace(test_out)
+    manifest = {
+        "val_200": {"expected": len(val_lookup), "written": len(val_seen), "tar": str(val_out)},
+        "test_5000": {"expected": len(test_lookup), "written": len(test_seen), "tar": str(test_out)},
+        "skipped_corrupt": corrupt_total,
+    }
+    (out_dir / "eval_pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def pack_train_shards(
+    splits_dir: Path,
+    out_dir: Path,
+    work_dir: Path,
+    start: int = 0,
+    end: int = TRAIN_SHARD_COUNT,
+    keep_zips: bool = False,
+) -> dict:
+    """Pack `train_1m` images across OSV-5M train zip indices `[start, end)` resumably."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    train_lookup = load_split_lookup(splits_dir / "train_1m.parquet")
+    shards = {}
+    written_total = 0
+    corrupt_total = 0
+
+    for idx in range(start, end):
+        out_tar = out_dir / f"train_1m_{idx:02d}.tar"
+        if out_tar.exists() and out_tar.stat().st_size > 0:
+            shards[f"{idx:02d}"] = {"status": "skipped_existing", "tar": str(out_tar)}
+            continue
+        zp = download_osv5m_zip("train", idx, work_dir)
+        stats = pack_zips_to_tar([zp], train_lookup, out_tar)
+        if not keep_zips and zp.exists():
+            zp.unlink()
+        shards[f"{idx:02d}"] = {"status": "packed", **stats}
+        written_total += stats["written"]
+        corrupt_total += stats["skipped_corrupt"]
+
+    manifest = {
+        "expected_total": len(train_lookup),
+        "written_in_run": written_total,
+        "skipped_corrupt": corrupt_total,
+        "shards": shards,
+    }
+    (out_dir / "train_pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Pack OSV-5M split images into native-resolution WebDataset tars.")
+    parser.add_argument("--mode", choices=("eval", "train", "all"), default="eval")
+    parser.add_argument("--splits-dir", type=Path, default=Path("data/splits"))
+    parser.add_argument("--out-dir", type=Path, default=Path("data/shards"))
+    parser.add_argument("--work-dir", type=Path, default=Path("data/raw/zips"))
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--end", type=int, default=TRAIN_SHARD_COUNT)
+    parser.add_argument("--keep-zips", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.mode in ("eval", "all"):
+        res = pack_eval_shards(args.splits_dir, args.out_dir, args.work_dir, keep_zips=args.keep_zips)
+        print(f"Eval shards packed: {res}")
+    if args.mode in ("train", "all"):
+        res = pack_train_shards(
+            args.splits_dir, args.out_dir, args.work_dir, start=args.start, end=args.end, keep_zips=args.keep_zips
+        )
+        print(f"Train shards packed: written_in_run={res['written_in_run']}")
+
+
+if __name__ == "__main__":
+    main()
