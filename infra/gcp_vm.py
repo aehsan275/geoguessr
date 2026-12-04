@@ -76,6 +76,20 @@ def build_bucket_cmd(bucket: str, project: str = DEFAULT_PROJECT, location: str 
     return ["gcloud", "storage", "buckets", "create", uri, f"--project={project}", f"--location={location}"]
 
 
+def build_grant_bucket_sa_cmd(bucket: str, service_account: str, project: str = DEFAULT_PROJECT) -> list[str]:
+    uri = bucket if bucket.startswith("gs://") else f"gs://{bucket}"
+    return [
+        "gcloud",
+        "storage",
+        "buckets",
+        "add-iam-policy-binding",
+        uri,
+        f"--project={project}",
+        f"--member=serviceAccount:{service_account}",
+        "--role=roles/storage.objectAdmin",
+    ]
+
+
 def build_stop_vm_cmd(name: str, project: str = DEFAULT_PROJECT, zone: str = DEFAULT_ZONE) -> list[str]:
     return ["gcloud", "compute", "instances", "stop", name, f"--project={project}", f"--zone={zone}"]
 

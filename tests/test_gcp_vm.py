@@ -5,6 +5,7 @@ from infra.gcp_vm import (
     build_bucket_cmd,
     build_create_vm_cmd,
     build_delete_vm_cmd,
+    build_grant_bucket_sa_cmd,
     build_stop_vm_cmd,
     estimate_cost_usd,
 )
@@ -40,5 +41,6 @@ def test_build_commands_include_spot_and_auto_stop():
     assert "--metadata-from-file=startup-script=smoke.sh" in joined
 
     assert "buckets" in build_bucket_cmd("my-bucket")
+    assert "--role=roles/storage.objectAdmin" in build_grant_bucket_sa_cmd("my-bucket", "sa@example.com")
     assert "stop" in build_stop_vm_cmd("smoke-a100")
     assert "--quiet" in build_delete_vm_cmd("smoke-a100")
