@@ -181,6 +181,8 @@ def train(args: argparse.Namespace) -> dict:
     best_path = args.out_dir / "best.pt"
 
     if args.resume:
+        if not log_path.exists():
+            download_file_from_gcs(args.gcs_out, "train_log.jsonl", log_path)
         if not latest_path.exists():
             download_file_from_gcs(args.gcs_out, "latest.pt", latest_path)
         if latest_path.exists():
