@@ -41,5 +41,10 @@ def test_eval_detective_parse_args():
     assert args.tar == Path("val_200.tar")
     assert args.mode == "base"
     assert args.max_samples == 50
+    assert args.batch_size == 16
+    assert args.max_new_tokens == 160
     assert args.model_id == DEFAULT_VLM_MODEL
     assert args.hard_cap_cad == 400.0
+
+    custom = parse_args(["--tar", "val_200.tar", "--batch-size", "8"])
+    assert custom.batch_size == 8

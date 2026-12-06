@@ -6,7 +6,7 @@ import time
 from common.geo import geoguessr_score, haversine_km
 from data.dataset import iter_tar_samples
 from detective.rewards import parse_final_completion
-from detective.rollout import compute_detective_metrics, run_two_turn_rollout
+from detective.rollout import compute_detective_metrics, run_two_turn_rollout_batch
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
 from instinct.infer_candidates import write_candidates_jsonl
 
@@ -104,16 +104,20 @@ def resolve_prediction(rollout_res: dict, meta: dict, cand: dict | None) -> dict
 
 
 def load_vlm(model_id: str, adapter_dir: Path | None = None):
-    """Load `Qwen3-VL` processor + bf16 model (with optional PEFT LoRA adapter)."""
+    """Load `Qwen3-VL` processor + bf16 SDPA model (with optional PEFT LoRA adapter)."""
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
     processor = AutoProcessor.from_pretrained(model_id)
+    if hasattr(processor, "tokenizer") and processor.tokenizer is not None:
+        processor.tokenizer.padding_side = "left"
     model = AutoModelForImageTextToText.from_pretrained(
         model_id,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
-    )
+        torch_dtype=dtype,
+        attn_implementation="sdpa" if device == "cuda" else "eager",
+    ).to(device)
     if adapter_dir is not None:
         from peft import PeftModel
 
@@ -122,7 +126,7 @@ def load_vlm(model_id: str, adapter_dir: Path | None = None):
     return model, processor
 
 
-def make_generate_fn(model, processor, max_new_tokens: int = 192, do_sample: bool = False, temperature: float = 0.7):
+def make_generate_fn(model, processor, max_new_tokens: int = 160, do_sample: bool = False, temperature: float = 0.7):
     """Build a `(messages, images) -> reply_str` callable for `run_two_turn_rollout`."""
     import torch
 
@@ -140,6 +144,36 @@ def make_generate_fn(model, processor, max_new_tokens: int = 192, do_sample: boo
     return _generate
 
 
+def make_batch_generate_fn(
+    model,
+    processor,
+    max_new_tokens: int = 160,
+    do_sample: bool = False,
+    temperature: float = 0.7,
+):
+    """Build a left-padded batched `(messages_batch, images_batch) -> list[str]` callable."""
+    import torch
+
+    if hasattr(processor, "tokenizer") and processor.tokenizer is not None:
+        processor.tokenizer.padding_side = "left"
+
+    def _generate_batch(messages_batch: list[list[dict]], images_batch: list[list]) -> list[str]:
+        if not messages_batch:
+            return []
+        prompts = [processor.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in messages_batch]
+        flat_images = [im for imgs in images_batch for im in imgs]
+        inputs = processor(text=prompts, images=flat_images, padding=True, return_tensors="pt").to(model.device)
+        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample}
+        if do_sample:
+            gen_kwargs["temperature"] = temperature
+        with torch.inference_mode():
+            out_ids = model.generate(**inputs, **gen_kwargs)
+        trimmed = out_ids[:, inputs["input_ids"].shape[1] :]
+        return [s.strip() for s in processor.batch_decode(trimmed, skip_special_tokens=True)]
+
+    return _generate_batch
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate Stage 2 Qwen3-VL Detective on packed shards.")
     parser.add_argument("--tar", type=Path, required=True)
@@ -148,8 +182,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model-id", default=DEFAULT_VLM_MODEL)
     parser.add_argument("--adapter", type=Path, default=None)
     parser.add_argument("--gate-conf", type=float, default=None)
+    parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--max-samples", type=int, default=0)
-    parser.add_argument("--max-new-tokens", type=int, default=192)
+    parser.add_argument("--max-new-tokens", type=int, default=160)
     parser.add_argument("--out-metrics", type=Path, default=None)
     parser.add_argument("--out-predictions", type=Path, default=None)
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
@@ -173,34 +208,68 @@ def main(argv: list[str] | None = None) -> None:
 
     cand_map = load_candidates_map(args.candidates) if args.mode == "hybrid" else {}
     model, processor = load_vlm(args.model_id, adapter_dir=args.adapter)
-    gen_fn = make_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=False)
+    gen_batch_fn = make_batch_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=False)
+
+    pred_file = None
+    if args.out_predictions is not None:
+        args.out_predictions.parent.mkdir(parents=True, exist_ok=True)
+        pred_file = args.out_predictions.open("w", encoding="utf-8")
 
     records: list[dict] = []
+    batch: list[tuple[object, dict, dict | None]] = []
+    logged_sample = False
     t0 = time.perf_counter()
+
+    def _emit_records(new_recs: list[dict]) -> None:
+        records.extend(new_recs)
+        if pred_file is not None:
+            for r in new_recs:
+                pred_file.write(json.dumps(r) + "\n")
+            pred_file.flush()
+
+    def _flush_batch() -> None:
+        nonlocal logged_sample
+        if not batch:
+            return
+        imgs = [b[0] for b in batch]
+        top5s = [b[2]["top5"] if (args.mode == "hybrid" and b[2] is not None) else None for b in batch]
+        rollouts = run_two_turn_rollout_batch(imgs, top5s, gen_batch_fn, allow_zoom=(args.mode == "hybrid"))
+        if not logged_sample and rollouts:
+            snippet = rollouts[0]["final_text"].replace("\n", " ")[:160]
+            print(f"[{args.mode}] sample reply: {snippet}", flush=True)
+            logged_sample = True
+        new_recs = [resolve_prediction(ro, b[1], b[2]) for ro, b in zip(rollouts, batch)]
+        batch.clear()
+        _emit_records(new_recs)
+        elapsed = time.perf_counter() - t0
+        print(f"[{args.mode}] {len(records)} samples elapsed={elapsed:.1f}s ({len(records) / max(elapsed, 1e-6):.2f} samp/s)", flush=True)
+        watchdog.check_or_abort()
+
     try:
         for i, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
             if args.max_samples > 0 and i >= args.max_samples:
                 break
             cand = cand_map.get(str(meta["id"]))
             if args.mode == "hybrid" and should_skip_detective(cand, args.gate_conf):
-                records.append(build_gated_record(meta, cand))
+                _emit_records([build_gated_record(meta, cand)])
             else:
-                top5 = cand["top5"] if (args.mode == "hybrid" and cand is not None) else None
-                rollout_res = run_two_turn_rollout(img, top5=top5, generate_fn=gen_fn, allow_zoom=(args.mode == "hybrid"))
-                records.append(resolve_prediction(rollout_res, meta, cand))
-            if (i + 1) % 10 == 0:
-                watchdog.check_or_abort()
-                print(f"[{args.mode}] {i + 1} samples elapsed={time.perf_counter() - t0:.1f}s", flush=True)
+                batch.append((img, meta, cand))
+                if len(batch) >= max(1, args.batch_size):
+                    _flush_batch()
+        _flush_batch()
     except BudgetExceededError as exc:
         print(f"ABORTED EVAL: {exc}")
+        if pred_file is not None:
+            pred_file.close()
         raise SystemExit(42)
+    finally:
+        if pred_file is not None and not pred_file.closed:
+            pred_file.close()
 
     metrics = compute_detective_metrics(records)
     if args.out_metrics is not None:
         args.out_metrics.parent.mkdir(parents=True, exist_ok=True)
         args.out_metrics.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-    if args.out_predictions is not None:
-        write_candidates_jsonl(records, args.out_predictions)
     print(f"Detective eval ({args.mode}): {metrics}")
 
 
