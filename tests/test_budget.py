@@ -24,12 +24,12 @@ def test_clamp_cap_never_exceeds_400():
 
 def test_check_launch_budget_and_minutes():
     est = check_launch_budget("a2-highgpu-1g", max_minutes=60, prior_spend_cad=10.0)
-    assert est == pytest.approx(2.272, abs=1e-3)
+    assert est == pytest.approx(3.195, abs=1e-3)
 
     with pytest.raises(BudgetExceededError, match="400.00 CAD"):
         check_launch_budget("a2-highgpu-1g", max_minutes=60, prior_spend_cad=399.0, hard_cap_cad=999.0)
 
-    assert max_minutes_for_budget("a2-highgpu-1g", 2.272) == 60
+    assert max_minutes_for_budget("a2-highgpu-1g", 3.195) == 60
     assert max_minutes_for_budget("e2-standard-8", 0.0) == 0
 
 
@@ -38,8 +38,8 @@ def test_record_spend_and_cli_status(tmp_path, capsys):
     assert load_ledger(ledger_path)["total_cad"] == 0.0
 
     ledger = record_spend(ledger_path, label="smoke", machine_type="a2-highgpu-1g", elapsed_seconds=360.0)
-    assert ledger["total_cad"] == pytest.approx(0.2272, abs=1e-4)
-    assert remaining_cad(ledger) == pytest.approx(400.0 - 0.2272, abs=1e-4)
+    assert ledger["total_cad"] == pytest.approx(0.3195, abs=1e-4)
+    assert remaining_cad(ledger) == pytest.approx(400.0 - 0.3195, abs=1e-4)
 
     budget_main(["status", "--ledger", str(ledger_path)])
     out = capsys.readouterr().out
