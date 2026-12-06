@@ -29,9 +29,11 @@ def build_turn1_messages(top5: list[dict] | None = None, allow_zoom: bool = True
         parts.append("Stage 1 Instinct top-5 candidates:\n" + format_candidates_block(top5))
     if allow_zoom:
         parts.append(
-            "Inspect the overview photo. If a distant sign, plate, pole, or bollard can confirm or refine "
-            "the location, reply ONLY with <zoom>[x1, y1, x2, y2]</zoom> using [0, 1000] normalized coordinates "
-            "(2% to 40% area). Otherwise reply directly with <clues>...</clues> and "
+            "Stage 1 Instinct is uncertain between these candidates. First look for small text, "
+            "road signs, license plates, poles, or bollards; if zooming in helps decide, reply ONLY with "
+            "<zoom>[x1, y1, x2, y2]</zoom> using [0, 1000] normalized coordinates (2% to 40% area, "
+            "e.g. <zoom>[400, 350, 700, 600]</zoom>). Otherwise keep #1 unless visual evidence clearly "
+            "favors another candidate, and reply with <clues>1 short sentence</clues> and "
             '<guess>{"country": "ISO2", "lat": 0.0, "lon": 0.0}</guess>.'
         )
     else:
@@ -50,7 +52,8 @@ def build_turn2_messages(turn1_messages: list[dict], turn1_reply: str, box: Zoom
     prompt = (
         f"Native-resolution crop for [{int(round(box.x1))}, {int(round(box.y1))}, "
         f"{int(round(box.x2))}, {int(round(box.y2))}]. "
-        "Now reply with <clues>...</clues> and "
+        "Using this crop and the overview, keep #1 unless the crop clearly favors another candidate, "
+        "and reply with <clues>1 short sentence</clues> and "
         '<guess>{"country": "ISO2", "lat": 0.0, "lon": 0.0}</guess>.'
     )
     return [
