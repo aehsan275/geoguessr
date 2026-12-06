@@ -38,8 +38,8 @@ def test_parse_zoom_tag_invalid(text):
 @pytest.mark.parametrize(
     "box,expected",
     [
-        (ZoomBox(0, 0, 100, 190), False),    # 1.9% < 2.0%
-        (ZoomBox(0, 0, 100, 200), True),     # exact 2.0%
+        (ZoomBox(0, 0, 40, 50), False),     # 0.20% < 0.25%
+        (ZoomBox(0, 0, 50, 50), True),      # exact 0.25%
         (ZoomBox(0, 0, 500, 800), True),     # exact 40.0%
         (ZoomBox(0, 0, 500, 802), False),    # 40.1% > 40.0%
         (ZoomBox(500, 100, 400, 500), False),

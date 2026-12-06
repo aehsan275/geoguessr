@@ -31,7 +31,7 @@ def build_turn1_messages(top5: list[dict] | None = None, allow_zoom: bool = True
         parts.append(
             "Stage 1 Instinct is uncertain between these candidates. First look for small text, "
             "road signs, license plates, poles, or bollards; if zooming in helps decide, reply ONLY with "
-            "<zoom>[x1, y1, x2, y2]</zoom> using [0, 1000] normalized coordinates (2% to 40% area, "
+            "<zoom>[x1, y1, x2, y2]</zoom> using [0, 1000] normalized coordinates (0.25% to 40% area, "
             "e.g. <zoom>[400, 350, 700, 600]</zoom>). Otherwise keep #1 unless visual evidence clearly "
             "favors another candidate, and reply with <clues>1 short sentence</clues> and "
             '<guess>{"country": "ISO2", "lat": 0.0, "lon": 0.0}</guess>.'
