@@ -173,6 +173,8 @@ def train_grpo(args: argparse.Namespace) -> dict:
                     continue
 
                 model.eval()
+                if hasattr(model, "gradient_checkpointing_disable"):
+                    model.gradient_checkpointing_disable()
                 if hasattr(model, "config"):
                     model.config.use_cache = True
                 gen_batch_fn = make_batch_generate_fn(
@@ -202,30 +204,36 @@ def train_grpo(args: argparse.Namespace) -> dict:
                     rewards.append(bd.total)
 
                 advs = compute_group_advantages(rewards)
-                rewards_hist.append(sum(rewards) / len(rewards))
+                mean_r = sum(rewards) / len(rewards)
+                reward_std = math.sqrt(sum((r - mean_r) ** 2 for r in rewards) / len(rewards))
+                rewards_hist.append(mean_r)
+                total_loss_val = 0.0
+                total_kl_val = 0.0
+                grad_norm = 0.0
                 if any(abs(a) > 0.0 for a in advs):
                     model.train()
+                    if hasattr(model, "gradient_checkpointing_enable"):
+                        model.gradient_checkpointing_enable()
                     if hasattr(model, "config"):
                         model.config.use_cache = False
                     optimizer.zero_grad(set_to_none=True)
-                    total_loss_val = 0.0
                     for ro, adv in zip(rollouts, advs):
                         with torch.no_grad():
                             with model.disable_adapter():
                                 ref_lp = _rollout_token_logprobs(model, processor, ro)
                         cur_lp = _rollout_token_logprobs(model, processor, ro)
-                        ratio = torch.exp(cur_lp - ref_lp.detach())
+                        old_lp = cur_lp.detach()
+                        ratio = torch.exp(cur_lp - old_lp)
                         clipped = torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps)
                         adv_t = torch.tensor(adv, device=cur_lp.device, dtype=torch.float32)
                         pg_loss = -torch.minimum(ratio * adv_t, clipped * adv_t).mean()
-                        kl = (torch.exp(ref_lp.detach() - cur_lp) - (ref_lp.detach() - cur_lp) - 1.0).mean()
-                        loss = (pg_loss + args.kl_coef * kl) / float(args.group_size)
+                        kl_t = (torch.exp(ref_lp.detach() - cur_lp) - (ref_lp.detach() - cur_lp) - 1.0).mean()
+                        loss = (pg_loss + args.kl_coef * kl_t) / float(args.group_size)
                         loss.backward()
                         total_loss_val += float(loss.detach())
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                        total_kl_val += float(kl_t.detach()) / float(args.group_size)
+                    grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))
                     optimizer.step()
-                else:
-                    total_loss_val = 0.0
 
                 step += 1
                 zoom_frac = sum(r["used_zoom"] for r in rollouts) / len(rollouts)
@@ -233,15 +241,19 @@ def train_grpo(args: argparse.Namespace) -> dict:
                     log_path,
                     {
                         "step": step,
-                        "mean_reward": round(rewards_hist[-1], 4),
+                        "mean_reward": round(mean_r, 4),
+                        "reward_std": round(reward_std, 4),
                         "zoom_frac": round(zoom_frac, 3),
                         "loss": round(total_loss_val, 5),
+                        "kl": round(total_kl_val, 5),
+                        "grad_norm": round(grad_norm, 4),
                     },
                 )
                 if step == 1 or step % 5 == 0:
                     print(
-                        f"[grpo] step={step}/{args.steps} reward={rewards_hist[-1]:.3f} "
-                        f"zoom={zoom_frac:.2f} loss={total_loss_val:.4f} elapsed={time.perf_counter() - t0:.1f}s",
+                        f"[grpo] step={step}/{args.steps} reward={mean_r:.3f}+/-{reward_std:.3f} "
+                        f"zoom={zoom_frac:.2f} kl={total_kl_val:.4f} grad={grad_norm:.3f} "
+                        f"elapsed={time.perf_counter() - t0:.1f}s",
                         flush=True,
                     )
                 if step % 5 == 0:

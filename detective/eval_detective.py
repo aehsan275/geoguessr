@@ -197,7 +197,7 @@ def make_generate_fn(model, processor, max_new_tokens: int = 160, do_sample: boo
     def _generate(messages: list[dict], images: list) -> str:
         prompt = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = processor(text=[prompt], images=images, padding=True, return_tensors="pt").to(model.device)
-        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample}
+        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample, "use_cache": True}
         if do_sample:
             gen_kwargs["temperature"] = temperature
         with torch.inference_mode():
@@ -227,7 +227,7 @@ def make_batch_generate_fn(
         prompts = [processor.apply_chat_template(m, tokenize=False, add_generation_prompt=True) for m in messages_batch]
         flat_images = [im for imgs in images_batch for im in imgs]
         inputs = processor(text=prompts, images=flat_images, padding=True, return_tensors="pt").to(model.device)
-        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample}
+        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample, "use_cache": True}
         if do_sample:
             gen_kwargs["temperature"] = temperature
         with torch.inference_mode():
