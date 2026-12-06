@@ -112,7 +112,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
     parser.add_argument("--hard-cap-cad", type=float, default=HARD_CAP_CAD)
     parser.add_argument("--run-cap-cad", type=float, default=25.0)
-    parser.add_argument("--hourly-usd", type=float, default=1.25)
+    parser.add_argument("--hourly-usd", type=float, default=1.60)
     parser.add_argument("--budget-check-steps", type=int, default=25)
     return parser.parse_args(argv)
 

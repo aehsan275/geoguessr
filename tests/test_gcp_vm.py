@@ -14,7 +14,7 @@ from infra.gcp_vm import (
 
 def test_estimate_cost_and_guardrail_cap():
     assert estimate_cost_usd("e2-standard-8", 60) == pytest.approx(0.09)
-    assert estimate_cost_usd("a2-highgpu-1g", 15) == pytest.approx(0.3125)
+    assert estimate_cost_usd("a2-highgpu-1g", 15) == pytest.approx(0.40)
 
     with pytest.raises(ValueError, match="exceeds max_cost_usd"):
         build_create_vm_cmd("gpu-box", "a2-highgpu-1g", max_minutes=60, max_cost_usd=0.70)

@@ -9,7 +9,7 @@ USD_TO_CAD = 1.42
 HOURLY_USD = {
     "c3-standard-8": 0.12,
     "e2-standard-8": 0.09,
-    "a2-highgpu-1g": 1.25,
+    "a2-highgpu-1g": 1.60,
 }
 DEFAULT_LEDGER_PATH = Path("infra/spend_ledger.json")
 
