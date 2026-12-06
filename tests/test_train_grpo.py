@@ -1,8 +1,9 @@
 from pathlib import Path
 
+from PIL import Image
 import pytest
 
-from detective.train_grpo import compute_group_advantages, parse_args
+from detective.train_grpo import compute_group_advantages, parse_args, reconstruct_rollout_from_record
 
 
 def test_compute_group_advantages():
@@ -27,3 +28,43 @@ def test_train_grpo_parse_args():
     resumed = parse_args(["--candidates", "cands.jsonl", "--resume-adapter", "ckpt/adapter", "--temperature", "0.7"])
     assert resumed.resume_adapter == Path("ckpt/adapter")
     assert resumed.temperature == 0.7
+    assert resumed.rollout_backend == "hf"
+    assert resumed.rollout_chunk == 64
+
+    vllm_args = parse_args(["--candidates", "cands.jsonl", "--rollout-backend", "vllm", "--rollout-chunk", "32"])
+    assert vllm_args.rollout_backend == "vllm"
+    assert vllm_args.rollout_chunk == 32
+
+
+def test_reconstruct_rollout_from_record():
+    img = Image.new("RGB", (1200, 800), (80, 90, 100))
+    zoom_ro = reconstruct_rollout_from_record(
+        img,
+        top5=None,
+        rec={
+            "turn1": "<zoom>[100, 200, 400, 500]</zoom>",
+            "turn2": '<clues>Waterloo sign.</clues><guess>{"country": "CA", "lat": 43.47, "lon": -80.54}</guess>',
+            "used_zoom": True,
+            "zoom_valid": True,
+            "zoom_box": [100.0, 200.0, 400.0, 500.0],
+        },
+    )
+    assert zoom_ro["used_zoom"] is True
+    assert len(zoom_ro["final_images"]) == 2
+    assert zoom_ro["final_images"][1].size == (360, 240)
+    assert len(zoom_ro["final_messages"]) == 4
+
+    direct_ro = reconstruct_rollout_from_record(
+        img,
+        top5=None,
+        rec={
+            "turn1": '<clues>Direct.</clues><guess>{"country": "CA", "lat": 43.47, "lon": -80.54}</guess>',
+            "turn2": None,
+            "used_zoom": False,
+            "zoom_valid": True,
+            "zoom_box": None,
+        },
+    )
+    assert direct_ro["used_zoom"] is False
+    assert len(direct_ro["final_images"]) == 1
+    assert len(direct_ro["final_messages"]) == 2
