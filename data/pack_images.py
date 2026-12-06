@@ -1,14 +1,18 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import json
 from pathlib import Path
 import tarfile
+import threading
 import zipfile
 
 import pandas as pd
 from PIL import Image
 
 from common.hf import download_hf_file
+from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
+from infra.gcs import list_names, upload_file
 
 TEST_SHARD_COUNT = 5
 TRAIN_SHARD_COUNT = 98
@@ -161,6 +165,14 @@ def pack_eval_shards(
     return manifest
 
 
+def _list_remote_shards(gcs_dir: str) -> set[str]:
+    return list_names(gcs_dir)
+
+
+def _upload_to_gcs(local_path: Path, gcs_dir: str) -> None:
+    upload_file(local_path, gcs_dir)
+
+
 def pack_train_shards(
     splits_dir: Path,
     out_dir: Path,
@@ -168,35 +180,88 @@ def pack_train_shards(
     start: int = 0,
     end: int = TRAIN_SHARD_COUNT,
     keep_zips: bool = False,
+    workers: int = 1,
+    gcs_out: str | None = None,
+    delete_local_after_upload: bool = True,
+    watchdog: BudgetWatchdog | None = None,
 ) -> dict:
     """Pack `train_1m` images across OSV-5M train zip indices `[start, end)` resumably."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
     train_lookup = load_split_lookup(splits_dir / "train_1m.parquet")
-    shards = {}
+    remote_existing = _list_remote_shards(gcs_out) if gcs_out else set()
+    shards: dict[str, dict] = {}
     written_total = 0
     corrupt_total = 0
+    abort_event = threading.Event()
 
-    for idx in range(start, end):
-        out_tar = out_dir / f"train_1m_{idx:02d}.tar"
+    def _process_one(idx: int) -> tuple[str, dict, int, int]:
+        key = f"{idx:02d}"
+        if abort_event.is_set():
+            raise BudgetExceededError("Aborted due to prior worker budget stop")
+        if watchdog is not None:
+            try:
+                watchdog.check_or_abort()
+            except BudgetExceededError:
+                abort_event.set()
+                raise
+
+        tar_name = f"train_1m_{key}.tar"
+        out_tar = out_dir / tar_name
+        if tar_name in remote_existing:
+            return key, {"status": "skipped_remote", "tar": f"{gcs_out.rstrip('/')}/{tar_name}"}, 0, 0
         if out_tar.exists() and out_tar.stat().st_size > 0:
-            shards[f"{idx:02d}"] = {"status": "skipped_existing", "tar": str(out_tar)}
-            continue
+            return key, {"status": "skipped_existing", "tar": str(out_tar)}, 0, 0
+
         zp = download_osv5m_zip("train", idx, work_dir)
         stats = pack_zips_to_tar([zp], train_lookup, out_tar)
         if not keep_zips and zp.exists():
             zp.unlink()
-        shards[f"{idx:02d}"] = {"status": "packed", **stats}
-        written_total += stats["written"]
-        corrupt_total += stats["skipped_corrupt"]
+        if gcs_out:
+            _upload_to_gcs(out_tar, gcs_out)
+            if delete_local_after_upload and out_tar.exists():
+                out_tar.unlink()
+            stats["tar"] = f"{gcs_out.rstrip('/')}/{tar_name}"
+        return key, {"status": "packed", **stats}, int(stats["written"]), int(stats["skipped_corrupt"])
 
-    manifest = {
-        "expected_total": len(train_lookup),
-        "written_in_run": written_total,
-        "skipped_corrupt": corrupt_total,
-        "shards": shards,
-    }
-    (out_dir / "train_pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest
+    def _write_manifest(aborted: bool = False) -> dict:
+        ordered_shards = {k: shards[k] for k in sorted(shards)}
+        manifest = {
+            "expected_total": len(train_lookup),
+            "written_in_run": written_total,
+            "skipped_corrupt": corrupt_total,
+            "aborted_for_budget": aborted,
+            "shards": ordered_shards,
+        }
+        (out_dir / "train_pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
+
+    try:
+        if workers <= 1:
+            for idx in range(start, end):
+                key, info, w, c = _process_one(idx)
+                shards[key] = info
+                written_total += w
+                corrupt_total += c
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(_process_one, idx): idx for idx in range(start, end)}
+                for fut in as_completed(futures):
+                    try:
+                        key, info, w, c = fut.result()
+                    except BudgetExceededError:
+                        abort_event.set()
+                        for pending in futures:
+                            pending.cancel()
+                        raise
+                    shards[key] = info
+                    written_total += w
+                    corrupt_total += c
+    except BudgetExceededError:
+        _write_manifest(aborted=True)
+        raise
+
+    return _write_manifest(aborted=False)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -208,15 +273,41 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--end", type=int, default=TRAIN_SHARD_COUNT)
     parser.add_argument("--keep-zips", action="store_true")
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--gcs-out", default=None)
+    parser.add_argument("--keep-local", action="store_true")
+    parser.add_argument("--prior-spend-cad", type=float, default=0.0)
+    parser.add_argument("--run-cap-cad", type=float, default=None)
+    parser.add_argument("--hard-cap-cad", type=float, default=HARD_CAP_CAD)
+    parser.add_argument("--hourly-usd", type=float, default=0.09)
     args = parser.parse_args(argv)
 
     if args.mode in ("eval", "all"):
         res = pack_eval_shards(args.splits_dir, args.out_dir, args.work_dir, keep_zips=args.keep_zips)
         print(f"Eval shards packed: {res}")
     if args.mode in ("train", "all"):
-        res = pack_train_shards(
-            args.splits_dir, args.out_dir, args.work_dir, start=args.start, end=args.end, keep_zips=args.keep_zips
+        watchdog = BudgetWatchdog(
+            hourly_usd=args.hourly_usd,
+            prior_spend_cad=args.prior_spend_cad,
+            hard_cap_cad=args.hard_cap_cad,
+            run_cap_cad=args.run_cap_cad,
         )
+        try:
+            res = pack_train_shards(
+                args.splits_dir,
+                args.out_dir,
+                args.work_dir,
+                start=args.start,
+                end=args.end,
+                keep_zips=args.keep_zips,
+                workers=args.workers,
+                gcs_out=args.gcs_out,
+                delete_local_after_upload=not args.keep_local,
+                watchdog=watchdog,
+            )
+        except BudgetExceededError as exc:
+            print(f"ABORTED PACKING: {exc}")
+            raise SystemExit(42)
         print(f"Train shards packed: written_in_run={res['written_in_run']}")
 
 

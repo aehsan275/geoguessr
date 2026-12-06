@@ -1,0 +1,28 @@
+{
+  "device": "cuda",
+  "bf16": true,
+  "global_step": 50,
+  "images_seen": 6400,
+  "elapsed_s": 293.08,
+  "imgs_per_sec": 21.84,
+  "peak_vram_gb": 14.36,
+  "first_loss": 10.1161,
+  "last_loss": 9.7789,
+  "best_val_score_5000": 471.91,
+  "last_val_metrics": {
+    "count": 200,
+    "mean_score_5000": 471.91,
+    "mean_score_25000": 2359.53,
+    "median_km": 8430.23,
+    "mean_km": 8362.44,
+    "country_acc": 0.01,
+    "recall_25km": 0.0,
+    "recall_200km": 0.0,
+    "recall_750km": 0.015,
+    "top5_country_acc": 0.06,
+    "top5_min_km_median": 3074.13,
+    "contested_frac": 1.0
+  },
+  "est_run_cad": 0.1584,
+  "aborted_for_budget": false
+}

@@ -1,0 +1,336 @@
+import argparse
+import json
+import math
+from pathlib import Path
+import time
+
+from data.dataset import make_torch_dataloader
+from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
+from infra.gcs import download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
+from instinct.geo_targets import build_haversine_soft_targets, load_geocell_table
+from instinct.infer_candidates import evaluate_model_on_tar
+from instinct.model import DEFAULT_BACKBONE, InstinctConfig, build_instinct_loss, build_instinct_model
+
+
+def cosine_lr_multiplier(
+    step: int,
+    warmup_steps: int,
+    total_steps: int,
+    min_lr_ratio: float = 0.05,
+) -> float:
+    """Linear warmup followed by cosine decay down to `min_lr_ratio`."""
+    if total_steps <= 0:
+        return 1.0
+    if warmup_steps > 0 and step < warmup_steps:
+        return max(1e-6, float(step + 1) / float(warmup_steps))
+    if step >= total_steps:
+        return float(min_lr_ratio)
+    denom = max(1, total_steps - warmup_steps)
+    progress = min(1.0, max(0.0, float(step - warmup_steps) / float(denom)))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return float(min_lr_ratio + (1.0 - min_lr_ratio) * cosine)
+
+
+def estimate_total_steps(
+    num_shards: int,
+    epochs: int,
+    batch_size: int,
+    grad_accum: int,
+    max_steps: int = 0,
+    approx_samples_per_shard: int = 10205,
+) -> int:
+    """Estimate optimizer steps across `epochs` without calling `len()` on IterableDataset."""
+    if max_steps > 0:
+        return int(max_steps)
+    eff_batch = max(1, int(batch_size) * int(grad_accum))
+    total_samples = max(1, int(num_shards)) * int(approx_samples_per_shard) * max(1, int(epochs))
+    return max(1, math.ceil(total_samples / eff_batch))
+
+
+def append_jsonl(path: Path, record: dict) -> None:
+    """Append one JSON record line to `path`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train Stage 1 SigLIP-SO400M Instinct model on WebDataset shards.")
+    parser.add_argument("--shards-dir", type=Path, default=Path("data/shards"))
+    parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
+    parser.add_argument("--out-dir", type=Path, default=Path("checkpoints/instinct_1m"))
+    parser.add_argument("--gcs-out", default=None)
+    parser.add_argument("--backbone", default=DEFAULT_BACKBONE)
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--grad-accum", type=int, default=2)
+    parser.add_argument("--num-workers", type=int, default=8)
+    parser.add_argument("--shuffle-buffer", type=int, default=2048)
+    parser.add_argument("--head-lr", type=float, default=3e-4)
+    parser.add_argument("--backbone-lr", type=float, default=3e-5)
+    parser.add_argument("--weight-decay", type=float, default=0.05)
+    parser.add_argument("--warmup-steps", type=int, default=500)
+    parser.add_argument("--freeze-backbone-steps", type=int, default=200)
+    parser.add_argument("--smooth-tau-km", type=float, default=75.0)
+    parser.add_argument("--smooth-top-k", type=int, default=64)
+    parser.add_argument("--country-loss-weight", type=float, default=0.25)
+    parser.add_argument("--offset-loss-weight", type=float, default=0.5)
+    parser.add_argument("--eval-every-steps", type=int, default=1000)
+    parser.add_argument("--max-steps", type=int, default=0)
+    parser.add_argument("--total-steps", type=int, default=0)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-grad-checkpointing", action="store_true")
+    parser.add_argument("--prior-spend-cad", type=float, default=0.0)
+    parser.add_argument("--hard-cap-cad", type=float, default=HARD_CAP_CAD)
+    parser.add_argument("--run-cap-cad", type=float, default=25.0)
+    parser.add_argument("--hourly-usd", type=float, default=2.25)
+    parser.add_argument("--budget-check-steps", type=int, default=25)
+    return parser.parse_args(argv)
+
+
+def train(args: argparse.Namespace) -> dict:
+    """Run Spot-resumable Stage 1 Instinct training with hard budget abort."""
+    import torch
+
+    watchdog = BudgetWatchdog(
+        hourly_usd=args.hourly_usd,
+        prior_spend_cad=args.prior_spend_cad,
+        hard_cap_cad=args.hard_cap_cad,
+        run_cap_cad=args.run_cap_cad,
+    )
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = args.out_dir / "train_log.jsonl"
+    summary_path = args.out_dir / "train_summary.json"
+
+    train_shards = sorted(args.shards_dir.glob("train_1m_*.tar"))
+    if not train_shards:
+        raise FileNotFoundError(f"No train_1m_*.tar shards found in {args.shards_dir}")
+    val_shard = args.shards_dir / "val_200.tar"
+    val_paths = [val_shard] if val_shard.exists() else []
+
+    torch.manual_seed(args.seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    if device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.cuda.reset_peak_memory_stats()
+
+    table = load_geocell_table(args.geocells)
+    neighbor_ids, neighbor_probs = build_haversine_soft_targets(
+        table, tau_km=args.smooth_tau_km, top_k=args.smooth_top_k
+    )
+    cfg = InstinctConfig(
+        backbone_name=args.backbone,
+        num_geocells=table.num_geocells,
+        num_countries=table.num_countries,
+        smooth_tau_km=args.smooth_tau_km,
+        smooth_top_k=args.smooth_top_k,
+        country_loss_weight=args.country_loss_weight,
+        offset_loss_weight=args.offset_loss_weight,
+        grad_checkpointing=not args.no_grad_checkpointing,
+    )
+    model = build_instinct_model(cfg, pretrained=True).to(device)
+    criterion = build_instinct_loss(cfg, neighbor_ids, neighbor_probs, table.geocell_to_country_idx).to(device)
+
+    total_steps = (
+        args.total_steps
+        if args.total_steps > 0
+        else estimate_total_steps(len(train_shards), args.epochs, args.batch_size, args.grad_accum, args.max_steps)
+    )
+    optimizer = torch.optim.AdamW(
+        model.parameter_groups(args.backbone_lr, args.head_lr, args.weight_decay)
+    )
+    scheduler = torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lr_lambda=lambda s: cosine_lr_multiplier(s, args.warmup_steps, total_steps)
+    )
+
+    start_epoch = 0
+    global_step = 0
+    best_val_score = -1.0
+    latest_path = args.out_dir / "latest.pt"
+    best_path = args.out_dir / "best.pt"
+
+    if args.resume:
+        if not log_path.exists():
+            download_file_from_gcs(args.gcs_out, "train_log.jsonl", log_path)
+        if not latest_path.exists():
+            download_file_from_gcs(args.gcs_out, "latest.pt", latest_path)
+        if latest_path.exists():
+            ckpt = torch.load(latest_path, map_location="cpu", weights_only=False)
+            model.load_state_dict(ckpt["model"])
+            optimizer.load_state_dict(ckpt["optimizer"])
+            scheduler.load_state_dict(ckpt["scheduler"])
+            start_epoch = int(ckpt.get("epoch", 0))
+            global_step = int(ckpt.get("global_step", 0))
+            best_val_score = float(ckpt.get("best_val_score", -1.0))
+
+    model.set_backbone_trainable(global_step >= args.freeze_backbone_steps)
+    loader = make_torch_dataloader(
+        train_shards,
+        batch_size=args.batch_size,
+        train=True,
+        shuffle_buffer=args.shuffle_buffer,
+        num_workers=args.num_workers,
+        seed=args.seed,
+        drop_last=True,
+    )
+
+    def _save_ckpt(path: Path, epoch_idx: int, include_optimizer: bool = True) -> None:
+        payload = {
+            "config": cfg.to_dict(),
+            "model": model.state_dict(),
+            "epoch": epoch_idx,
+            "global_step": global_step,
+            "best_val_score": best_val_score,
+        }
+        if include_optimizer:
+            payload["optimizer"] = optimizer.state_dict()
+            payload["scheduler"] = scheduler.state_dict()
+        torch.save(payload, path)
+
+    eval_upload_s = 0.0
+
+    def _run_eval(epoch_idx: int) -> dict | None:
+        nonlocal best_val_score, eval_upload_s
+        if not val_paths:
+            return None
+        ev_t0 = time.perf_counter()
+        metrics, _ = evaluate_model_on_tar(
+            model,
+            val_paths,
+            table,
+            batch_size=args.batch_size,
+            num_workers=min(2, args.num_workers),
+            device=device,
+        )
+        append_jsonl(log_path, {"event": "val", "epoch": epoch_idx, "step": global_step, **metrics})
+        _save_ckpt(latest_path, epoch_idx, include_optimizer=True)
+        sync_file_to_gcs(latest_path, args.gcs_out)
+        if metrics["mean_score_5000"] > best_val_score:
+            best_val_score = metrics["mean_score_5000"]
+            _save_ckpt(best_path, epoch_idx, include_optimizer=False)
+            sync_file_to_gcs(best_path, args.gcs_out)
+        sync_file_to_gcs(log_path, args.gcs_out)
+        eval_upload_s += time.perf_counter() - ev_t0
+        return metrics
+
+    train_t0 = time.perf_counter()
+    images_seen = 0
+    first_loss: float | None = None
+    last_loss: float | None = None
+    last_val_metrics: dict | None = None
+    aborted_for_budget = False
+    current_epoch = start_epoch
+
+    def _on_abort() -> None:
+        _save_ckpt(latest_path, current_epoch, include_optimizer=True)
+        append_jsonl(log_path, {"event": "budget_abort", "epoch": current_epoch, "step": global_step})
+        sync_file_to_gcs(latest_path, args.gcs_out)
+        sync_file_to_gcs(log_path, args.gcs_out)
+
+    try:
+        optimizer.zero_grad(set_to_none=True)
+        for epoch in range(start_epoch, args.epochs):
+            current_epoch = epoch
+            if hasattr(loader.dataset, "epoch"):
+                loader.dataset.epoch = epoch
+            model.train()
+            micro_step = 0
+
+            for batch in loader:
+                if global_step == args.freeze_backbone_steps:
+                    model.set_backbone_trainable(True)
+
+                imgs = batch["images"].to(device, non_blocking=(device == "cuda"))
+                gids = batch["geocell_ids"].to(device, non_blocking=(device == "cuda"))
+                target_offsets = torch.stack([batch["dlat"], batch["dlon"]], dim=-1).to(
+                    device, non_blocking=(device == "cuda")
+                )
+                images_seen += int(imgs.shape[0])
+
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                    outputs = model(imgs)
+                    loss, stats = criterion(outputs, gids, target_offsets)
+
+                (loss / float(args.grad_accum)).backward()
+                micro_step += 1
+                if first_loss is None:
+                    first_loss = stats["loss"]
+                last_loss = stats["loss"]
+
+                if micro_step % args.grad_accum != 0:
+                    continue
+
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad(set_to_none=True)
+                global_step += 1
+
+                if global_step % 10 == 0 or global_step == 1:
+                    append_jsonl(log_path, {"event": "train", "epoch": epoch, "step": global_step, **stats})
+                if global_step % 50 == 0 or global_step == 1:
+                    pure_s = max(1e-6, (time.perf_counter() - train_t0) - eval_upload_s)
+                    vram = (torch.cuda.max_memory_allocated() / (1024**3)) if device == "cuda" else 0.0
+                    print(
+                        f"step={global_step}/{total_steps} loss={stats['loss']:.4f} "
+                        f"geo={stats['geocell_loss']:.4f} ctry={stats['country_loss']:.4f} "
+                        f"imgs/s={images_seen / pure_s:.1f} vram_gb={vram:.2f}",
+                        flush=True,
+                    )
+
+                if args.budget_check_steps > 0 and global_step % args.budget_check_steps == 0:
+                    watchdog.check_or_abort(on_abort=_on_abort)
+
+                if args.eval_every_steps > 0 and global_step % args.eval_every_steps == 0:
+                    last_val_metrics = _run_eval(epoch)
+
+                if args.max_steps > 0 and global_step >= args.max_steps:
+                    break
+
+            if args.max_steps > 0 and global_step >= args.max_steps:
+                if last_val_metrics is None or (args.eval_every_steps > 0 and global_step % args.eval_every_steps != 0):
+                    last_val_metrics = _run_eval(epoch)
+                break
+
+            last_val_metrics = _run_eval(epoch + 1)
+
+    except BudgetExceededError as exc:
+        aborted_for_budget = True
+        print(f"ABORTED TRAINING: {exc}")
+
+    elapsed = max(1e-6, (time.perf_counter() - train_t0) - eval_upload_s)
+    peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024**3), 3) if device == "cuda" else 0.0
+    summary = {
+        "device": device,
+        "bf16": use_bf16,
+        "global_step": global_step,
+        "images_seen": images_seen,
+        "elapsed_s": round(elapsed, 2),
+        "imgs_per_sec": round(images_seen / elapsed, 2),
+        "peak_vram_gb": peak_vram_gb,
+        "first_loss": round(first_loss, 4) if first_loss is not None else None,
+        "last_loss": round(last_loss, 4) if last_loss is not None else None,
+        "best_val_score_5000": round(best_val_score, 2) if best_val_score >= 0 else None,
+        "last_val_metrics": last_val_metrics,
+        "est_run_cad": round(watchdog.run_spend_cad(), 4),
+        "aborted_for_budget": aborted_for_budget,
+    }
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    sync_file_to_gcs(summary_path, args.gcs_out)
+    sync_file_to_gcs(log_path, args.gcs_out)
+    if aborted_for_budget:
+        raise SystemExit(42)
+    return summary
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    summary = train(args)
+    print(f"Training complete: {summary}")
+
+
+if __name__ == "__main__":
+    main()

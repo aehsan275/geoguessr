@@ -1,0 +1,462 @@
+{
+  "expected_total": 1000000,
+  "written_in_run": 315771,
+  "skipped_corrupt": 0,
+  "aborted_for_budget": false,
+  "shards": {
+    "00": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_00.tar"
+    },
+    "01": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_01.tar"
+    },
+    "02": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_02.tar"
+    },
+    "03": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_03.tar"
+    },
+    "04": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_04.tar"
+    },
+    "05": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_05.tar"
+    },
+    "06": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_06.tar"
+    },
+    "07": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_07.tar"
+    },
+    "08": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_08.tar"
+    },
+    "09": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_09.tar"
+    },
+    "10": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_10.tar"
+    },
+    "11": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_11.tar"
+    },
+    "12": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_12.tar"
+    },
+    "13": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_13.tar"
+    },
+    "14": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_14.tar"
+    },
+    "15": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_15.tar"
+    },
+    "16": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_16.tar"
+    },
+    "17": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_17.tar"
+    },
+    "18": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_18.tar"
+    },
+    "19": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_19.tar"
+    },
+    "20": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_20.tar"
+    },
+    "21": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_21.tar"
+    },
+    "22": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_22.tar"
+    },
+    "23": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_23.tar"
+    },
+    "24": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_24.tar"
+    },
+    "25": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_25.tar"
+    },
+    "26": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_26.tar"
+    },
+    "27": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_27.tar"
+    },
+    "28": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_28.tar"
+    },
+    "29": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_29.tar"
+    },
+    "30": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_30.tar"
+    },
+    "31": {
+      "status": "packed",
+      "written": 10319,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_31.tar"
+    },
+    "32": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_32.tar"
+    },
+    "33": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_33.tar"
+    },
+    "34": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_34.tar"
+    },
+    "35": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_35.tar"
+    },
+    "36": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_36.tar"
+    },
+    "37": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_37.tar"
+    },
+    "38": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_38.tar"
+    },
+    "39": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_39.tar"
+    },
+    "40": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_40.tar"
+    },
+    "41": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_41.tar"
+    },
+    "42": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_42.tar"
+    },
+    "43": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_43.tar"
+    },
+    "44": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_44.tar"
+    },
+    "45": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_45.tar"
+    },
+    "46": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_46.tar"
+    },
+    "47": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_47.tar"
+    },
+    "48": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_48.tar"
+    },
+    "49": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_49.tar"
+    },
+    "50": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_50.tar"
+    },
+    "51": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_51.tar"
+    },
+    "52": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_52.tar"
+    },
+    "53": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_53.tar"
+    },
+    "54": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_54.tar"
+    },
+    "55": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_55.tar"
+    },
+    "56": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_56.tar"
+    },
+    "57": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_57.tar"
+    },
+    "58": {
+      "status": "packed",
+      "written": 10206,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_58.tar"
+    },
+    "59": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_59.tar"
+    },
+    "60": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_60.tar"
+    },
+    "61": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_61.tar"
+    },
+    "62": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_62.tar"
+    },
+    "63": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_63.tar"
+    },
+    "64": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_64.tar"
+    },
+    "65": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_65.tar"
+    },
+    "66": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_66.tar"
+    },
+    "67": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_67.tar"
+    },
+    "68": {
+      "status": "skipped_remote",
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_68.tar"
+    },
+    "69": {
+      "status": "packed",
+      "written": 10307,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_69.tar"
+    },
+    "70": {
+      "status": "packed",
+      "written": 10141,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_70.tar"
+    },
+    "71": {
+      "status": "packed",
+      "written": 10372,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_71.tar"
+    },
+    "72": {
+      "status": "packed",
+      "written": 10281,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_72.tar"
+    },
+    "73": {
+      "status": "packed",
+      "written": 10210,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_73.tar"
+    },
+    "74": {
+      "status": "packed",
+      "written": 10164,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_74.tar"
+    },
+    "75": {
+      "status": "packed",
+      "written": 10207,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_75.tar"
+    },
+    "76": {
+      "status": "packed",
+      "written": 10295,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_76.tar"
+    },
+    "77": {
+      "status": "packed",
+      "written": 10260,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_77.tar"
+    },
+    "78": {
+      "status": "packed",
+      "written": 10200,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_78.tar"
+    },
+    "79": {
+      "status": "packed",
+      "written": 10339,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_79.tar"
+    },
+    "80": {
+      "status": "packed",
+      "written": 10339,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_80.tar"
+    },
+    "81": {
+      "status": "packed",
+      "written": 10240,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_81.tar"
+    },
+    "82": {
+      "status": "packed",
+      "written": 10173,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_82.tar"
+    },
+    "83": {
+      "status": "packed",
+      "written": 10208,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_83.tar"
+    },
+    "84": {
+      "status": "packed",
+      "written": 10117,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_84.tar"
+    },
+    "85": {
+      "status": "packed",
+      "written": 10108,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_85.tar"
+    },
+    "86": {
+      "status": "packed",
+      "written": 10147,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_86.tar"
+    },
+    "87": {
+      "status": "packed",
+      "written": 10254,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_87.tar"
+    },
+    "88": {
+      "status": "packed",
+      "written": 10216,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_88.tar"
+    },
+    "89": {
+      "status": "packed",
+      "written": 10061,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_89.tar"
+    },
+    "90": {
+      "status": "packed",
+      "written": 10105,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_90.tar"
+    },
+    "91": {
+      "status": "packed",
+      "written": 10272,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_91.tar"
+    },
+    "92": {
+      "status": "packed",
+      "written": 10038,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_92.tar"
+    },
+    "93": {
+      "status": "packed",
+      "written": 10398,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_93.tar"
+    },
+    "94": {
+      "status": "packed",
+      "written": 10375,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_94.tar"
+    },
+    "95": {
+      "status": "packed",
+      "written": 10218,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_95.tar"
+    },
+    "96": {
+      "status": "packed",
+      "written": 10186,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_96.tar"
+    },
+    "97": {
+      "status": "packed",
+      "written": 9015,
+      "skipped_corrupt": 0,
+      "tar": "gs://geoguessr-osv5m-7c68856f/shards/train_1m_97.tar"
+    }
+  }
+}

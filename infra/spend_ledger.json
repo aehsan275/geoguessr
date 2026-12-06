@@ -1,0 +1,125 @@
+{
+  "hard_cap_cad": 400.0,
+  "total_cad": 70.332,
+  "entries": [
+    {
+      "label": "phase-1a-part2-eval-pack-and-smoke",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 300.0,
+      "cost_cad": 0.15,
+      "timestamp_utc": "2026-12-04T02:15:00Z"
+    },
+    {
+      "label": "phase-1b-pack-train1m-part1",
+      "machine_type": "e2-standard-8",
+      "elapsed_seconds": 3900.0,
+      "cost_cad": 0.1384,
+      "timestamp_utc": "2026-12-04T07:11:12Z"
+    },
+    {
+      "label": "phase-1b-pack-train1m-part2",
+      "machine_type": "e2-standard-8",
+      "elapsed_seconds": 698.0,
+      "cost_cad": 0.0248,
+      "timestamp_utc": "2026-12-04T07:28:48Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100-attempt1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 60.0,
+      "cost_cad": 0.0296,
+      "timestamp_utc": "2026-12-04T07:41:55Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100-attempt2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 60.0,
+      "cost_cad": 0.0296,
+      "timestamp_utc": "2026-12-04T07:52:10Z"
+    },
+    {
+      "label": "phase-1b-sanity-a100",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 400.0,
+      "cost_cad": 0.1972,
+      "timestamp_utc": "2026-12-04T08:05:13Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-oom",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 792.0,
+      "cost_cad": 0.3905,
+      "timestamp_utc": "2026-12-04T13:48:19Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-paused",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 12120.0,
+      "cost_cad": 5.9758,
+      "timestamp_utc": "2026-12-04T17:11:16Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 7200.0,
+      "cost_cad": 3.55,
+      "timestamp_utc": "2026-12-05T23:05:09Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk3",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 2700.0,
+      "cost_cad": 1.3312,
+      "timestamp_utc": "2026-12-06T00:37:16Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk4",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 3600.0,
+      "cost_cad": 1.775,
+      "timestamp_utc": "2026-12-06T02:09:16Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk5",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 2700.0,
+      "cost_cad": 1.3312,
+      "timestamp_utc": "2026-12-06T02:56:05Z"
+    },
+    {
+      "label": "gcp-billing-reconciliation-2026-12-06",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 0.0,
+      "cost_cad": 8.0767,
+      "timestamp_utc": "2026-12-06T05:25:22Z"
+    },
+    {
+      "label": "gcp-credits-sync-2026-12-06",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 0.0,
+      "cost_cad": 0.14,
+      "timestamp_utc": "2026-12-06T05:39:27Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk6",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 21603.0,
+      "cost_cad": 19.1727,
+      "timestamp_utc": "2026-12-06T09:38:44Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk7",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 17402.0,
+      "cost_cad": 15.4443,
+      "timestamp_utc": "2026-12-06T15:10:43Z"
+    },
+    {
+      "label": "phase-1b-train-instinct-chunk8",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 14169.0,
+      "cost_cad": 12.575,
+      "timestamp_utc": "2026-12-06T19:26:46Z"
+    }
+  ]
+}

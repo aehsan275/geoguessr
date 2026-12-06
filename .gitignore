@@ -14,3 +14,6 @@ data/shards/*.part
 .env
 AGENTS.md
 PLAN.md
+checkpoints/
+*.pt
+*.ckpt
