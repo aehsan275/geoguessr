@@ -5,10 +5,10 @@ from pathlib import Path
 import time
 
 from data.dataset import iter_tar_samples
-from detective.eval_detective import DEFAULT_VLM_MODEL, load_candidates_map, make_generate_fn
+from detective.eval_detective import DEFAULT_VLM_MODEL, load_candidates_map, make_batch_generate_fn
 from detective.prompts import build_turn1_messages
 from detective.rewards import score_completion
-from detective.rollout import run_two_turn_rollout
+from detective.rollout import run_two_turn_rollout_batch
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
 from infra.gcs import upload_file
 from instinct.train_instinct import append_jsonl
@@ -82,9 +82,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--kl-coef", type=float, default=0.02)
     parser.add_argument("--clip-eps", type=float, default=0.2)
-    parser.add_argument("--max-new-tokens", type=int, default=192)
+    parser.add_argument("--temperature", type=float, default=0.9)
+    parser.add_argument("--max-new-tokens", type=int, default=160)
     parser.add_argument("--eval-every", type=int, default=100)
     parser.add_argument("--lora-r", type=int, default=16)
+    parser.add_argument("--resume-adapter", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
     parser.add_argument("--run-cap-cad", type=float, default=15.0)
@@ -96,7 +98,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def train_grpo(args: argparse.Namespace) -> dict:
     """Run 2-turn Zoom-GRPO with frozen vision encoder, PEFT LoRA, and budget abort."""
     import torch
-    from peft import LoraConfig, get_peft_model
+    from peft import LoraConfig, PeftModel, get_peft_model
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
     watchdog = BudgetWatchdog(
@@ -111,12 +113,22 @@ def train_grpo(args: argparse.Namespace) -> dict:
     adapter_dir = args.out_dir / "adapter"
 
     torch.manual_seed(args.seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
     processor = AutoProcessor.from_pretrained(args.model_id)
-    base_model = AutoModelForImageTextToText.from_pretrained(
-        args.model_id,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
-    )
+    if hasattr(processor, "tokenizer") and processor.tokenizer is not None:
+        processor.tokenizer.padding_side = "left"
+    load_kwargs = {
+        "dtype": dtype,
+        "attn_implementation": "sdpa" if device == "cuda" else "eager",
+        "use_kernels": False,
+    }
+    try:
+        base_model = AutoModelForImageTextToText.from_pretrained(args.model_id, **load_kwargs).to(device)
+    except TypeError:
+        load_kwargs.pop("use_kernels", None)
+        base_model = AutoModelForImageTextToText.from_pretrained(args.model_id, **load_kwargs).to(device)
+
     lora_cfg = LoraConfig(
         r=args.lora_r,
         lora_alpha=args.lora_r,
@@ -125,10 +137,17 @@ def train_grpo(args: argparse.Namespace) -> dict:
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
         task_type="CAUSAL_LM",
     )
-    model = get_peft_model(base_model, lora_cfg)
+    if args.resume_adapter is not None:
+        model = PeftModel.from_pretrained(base_model, str(args.resume_adapter), is_trainable=True)
+    else:
+        model = get_peft_model(base_model, lora_cfg)
     for name, param in model.named_parameters():
         if "visual" in name or "vision" in name:
             param.requires_grad = False
+    if hasattr(model, "enable_input_require_grads"):
+        model.enable_input_require_grads()
+    if hasattr(model, "gradient_checkpointing_enable"):
+        model.gradient_checkpointing_enable()
 
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
     cand_map = load_candidates_map(args.candidates)
@@ -154,10 +173,23 @@ def train_grpo(args: argparse.Namespace) -> dict:
                     continue
 
                 model.eval()
-                gen_fn = make_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=True)
-                rollouts, rewards = [], []
-                for _ in range(args.group_size):
-                    ro = run_two_turn_rollout(img, top5=cand["top5"], generate_fn=gen_fn, allow_zoom=True)
+                if hasattr(model, "config"):
+                    model.config.use_cache = True
+                gen_batch_fn = make_batch_generate_fn(
+                    model,
+                    processor,
+                    max_new_tokens=args.max_new_tokens,
+                    do_sample=True,
+                    temperature=args.temperature,
+                )
+                rollouts = run_two_turn_rollout_batch(
+                    [img] * args.group_size,
+                    [cand["top5"]] * args.group_size,
+                    gen_batch_fn,
+                    allow_zoom=True,
+                )
+                rewards = []
+                for ro in rollouts:
                     ro["top5"] = cand["top5"]
                     bd = score_completion(
                         ro["final_text"],
@@ -167,13 +199,14 @@ def train_grpo(args: argparse.Namespace) -> dict:
                         zoom_box=ro["zoom_box_obj"],
                         used_zoom=ro["used_zoom"],
                     )
-                    rollouts.append(ro)
                     rewards.append(bd.total)
 
                 advs = compute_group_advantages(rewards)
                 rewards_hist.append(sum(rewards) / len(rewards))
                 if any(abs(a) > 0.0 for a in advs):
                     model.train()
+                    if hasattr(model, "config"):
+                        model.config.use_cache = False
                     optimizer.zero_grad(set_to_none=True)
                     total_loss_val = 0.0
                     for ro, adv in zip(rollouts, advs):
@@ -195,15 +228,22 @@ def train_grpo(args: argparse.Namespace) -> dict:
                     total_loss_val = 0.0
 
                 step += 1
+                zoom_frac = sum(r["used_zoom"] for r in rollouts) / len(rollouts)
                 append_jsonl(
                     log_path,
                     {
                         "step": step,
                         "mean_reward": round(rewards_hist[-1], 4),
-                        "zoom_frac": round(sum(r["used_zoom"] for r in rollouts) / len(rollouts), 3),
+                        "zoom_frac": round(zoom_frac, 3),
                         "loss": round(total_loss_val, 5),
                     },
                 )
+                if step == 1 or step % 5 == 0:
+                    print(
+                        f"[grpo] step={step}/{args.steps} reward={rewards_hist[-1]:.3f} "
+                        f"zoom={zoom_frac:.2f} loss={total_loss_val:.4f} elapsed={time.perf_counter() - t0:.1f}s",
+                        flush=True,
+                    )
                 if step % 5 == 0:
                     watchdog.check_or_abort(on_abort=_on_abort)
                 if args.eval_every > 0 and step % args.eval_every == 0:

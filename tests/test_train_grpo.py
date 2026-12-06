@@ -19,4 +19,11 @@ def test_train_grpo_parse_args():
     assert args.candidates == Path("cands.jsonl")
     assert args.steps == 200
     assert args.group_size == 4
+    assert args.temperature == 0.9
+    assert args.max_new_tokens == 160
+    assert args.resume_adapter is None
     assert args.hard_cap_cad == 400.0
+
+    resumed = parse_args(["--candidates", "cands.jsonl", "--resume-adapter", "ckpt/adapter", "--temperature", "0.7"])
+    assert resumed.resume_adapter == Path("ckpt/adapter")
+    assert resumed.temperature == 0.7
