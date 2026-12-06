@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 72.6838,
+  "total_cad": 73.2944,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -155,6 +155,13 @@
       "elapsed_seconds": 368.0,
       "cost_cad": 0.3266,
       "timestamp_utc": "2026-12-06T20:51:52Z"
+    },
+    {
+      "label": "phase-2-probe-val200-vllm",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 688.0,
+      "cost_cad": 0.6106,
+      "timestamp_utc": "2026-12-06T21:09:35Z"
     }
   ]
 }
