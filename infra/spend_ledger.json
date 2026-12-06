@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 14.9233,
+  "total_cad": 23.0,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -85,6 +85,13 @@
       "elapsed_seconds": 2700.0,
       "cost_cad": 1.3312,
       "timestamp_utc": "2026-12-06T02:56:05Z"
+    },
+    {
+      "label": "gcp-billing-reconciliation-2026-12-06",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 0.0,
+      "cost_cad": 8.0767,
+      "timestamp_utc": "2026-12-06T05:25:22Z"
     }
   ]
 }
