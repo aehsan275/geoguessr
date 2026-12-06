@@ -3,7 +3,8 @@ from detective.zoom_env import ZoomBox
 SYSTEM_PROMPT = (
     "You are an expert GeoGuessr NMPZ Detective. Analyze road markings, signage, "
     "license plates, poles, bollards, architecture, vegetation, and sun angle. "
-    "Always finish with <clues>concise visual clues</clues> and "
+    "Be concise and output ONLY the requested XML tags with no extra prose: "
+    "<clues>short visual clues</clues> and "
     '<guess>{"country": "ISO2", "lat": 0.0, "lon": 0.0}</guess>.'
 )
 
