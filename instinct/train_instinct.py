@@ -2,14 +2,11 @@ import argparse
 import json
 import math
 from pathlib import Path
-import shutil
-import subprocess
 import time
-
-import numpy as np
 
 from data.dataset import make_torch_dataloader
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
+from infra.gcs import download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
 from instinct.geo_targets import build_haversine_soft_targets, load_geocell_table
 from instinct.infer_candidates import evaluate_model_on_tar
 from instinct.model import DEFAULT_BACKBONE, InstinctConfig, build_instinct_loss, build_instinct_model
@@ -48,31 +45,6 @@ def estimate_total_steps(
     eff_batch = max(1, int(batch_size) * int(grad_accum))
     total_samples = max(1, int(num_shards)) * int(approx_samples_per_shard) * max(1, int(epochs))
     return max(1, math.ceil(total_samples / eff_batch))
-
-
-def _gcloud_bin() -> str:
-    gcloud = shutil.which("gcloud") or shutil.which("gcloud.cmd")
-    if not gcloud:
-        raise FileNotFoundError("gcloud CLI not found on PATH")
-    return gcloud
-
-
-def sync_file_to_gcs(local_path: Path, gcs_dir: str | None) -> None:
-    """Upload `local_path` to `gcs_dir` when `gcs_dir` is configured."""
-    if not gcs_dir or not local_path.exists():
-        return
-    dest = f"{gcs_dir.rstrip('/')}/{local_path.name}"
-    subprocess.run([_gcloud_bin(), "storage", "cp", str(local_path), dest], check=True)
-
-
-def download_file_from_gcs(gcs_dir: str | None, filename: str, local_path: Path) -> bool:
-    """Download `filename` from `gcs_dir` to `local_path` if present; return True if downloaded."""
-    if not gcs_dir:
-        return False
-    local_path.parent.mkdir(parents=True, exist_ok=True)
-    src = f"{gcs_dir.rstrip('/')}/{filename}"
-    res = subprocess.run([_gcloud_bin(), "storage", "cp", src, str(local_path)], capture_output=True, text=True)
-    return res.returncode == 0 and local_path.exists()
 
 
 def append_jsonl(path: Path, record: dict) -> None:

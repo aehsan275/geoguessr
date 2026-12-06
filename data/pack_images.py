@@ -3,8 +3,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import json
 from pathlib import Path
-import shutil
-import subprocess
 import tarfile
 import threading
 import zipfile
@@ -14,6 +12,7 @@ from PIL import Image
 
 from common.hf import download_hf_file
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
+from infra.gcs import list_names, upload_file
 
 TEST_SHARD_COUNT = 5
 TRAIN_SHARD_COUNT = 98
@@ -166,24 +165,12 @@ def pack_eval_shards(
     return manifest
 
 
-def _gcloud_bin() -> str:
-    gcloud = shutil.which("gcloud") or shutil.which("gcloud.cmd")
-    if not gcloud:
-        raise FileNotFoundError("gcloud CLI not found on PATH")
-    return gcloud
-
-
 def _list_remote_shards(gcs_dir: str) -> set[str]:
-    uri = gcs_dir.rstrip("/") + "/"
-    res = subprocess.run([_gcloud_bin(), "storage", "ls", uri], capture_output=True, text=True)
-    if res.returncode != 0:
-        return set()
-    return {line.strip().rstrip("/").rsplit("/", 1)[-1] for line in res.stdout.splitlines() if line.strip()}
+    return list_names(gcs_dir)
 
 
 def _upload_to_gcs(local_path: Path, gcs_dir: str) -> None:
-    dest = f"{gcs_dir.rstrip('/')}/{local_path.name}"
-    subprocess.run([_gcloud_bin(), "storage", "cp", str(local_path), dest], check=True)
+    upload_file(local_path, gcs_dir)
 
 
 def pack_train_shards(
