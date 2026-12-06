@@ -1,6 +1,7 @@
 import argparse
 import json
 from pathlib import Path
+import time
 
 from common.geo import geoguessr_score, haversine_km
 from data.dataset import iter_tar_samples
@@ -175,6 +176,7 @@ def main(argv: list[str] | None = None) -> None:
     gen_fn = make_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=False)
 
     records: list[dict] = []
+    t0 = time.perf_counter()
     try:
         for i, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
             if args.max_samples > 0 and i >= args.max_samples:
@@ -188,6 +190,7 @@ def main(argv: list[str] | None = None) -> None:
                 records.append(resolve_prediction(rollout_res, meta, cand))
             if (i + 1) % 10 == 0:
                 watchdog.check_or_abort()
+                print(f"[{args.mode}] {i + 1} samples elapsed={time.perf_counter() - t0:.1f}s", flush=True)
     except BudgetExceededError as exc:
         print(f"ABORTED EVAL: {exc}")
         raise SystemExit(42)
