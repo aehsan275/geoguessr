@@ -113,17 +113,81 @@ def load_vlm(model_id: str, adapter_dir: Path | None = None):
     processor = AutoProcessor.from_pretrained(model_id)
     if hasattr(processor, "tokenizer") and processor.tokenizer is not None:
         processor.tokenizer.padding_side = "left"
-    model = AutoModelForImageTextToText.from_pretrained(
-        model_id,
-        torch_dtype=dtype,
-        attn_implementation="sdpa" if device == "cuda" else "eager",
-    ).to(device)
+    load_kwargs = {
+        "dtype": dtype,
+        "attn_implementation": "sdpa" if device == "cuda" else "eager",
+        "use_kernels": False,
+    }
+    try:
+        model = AutoModelForImageTextToText.from_pretrained(model_id, **load_kwargs).to(device)
+    except TypeError:
+        load_kwargs.pop("use_kernels", None)
+        model = AutoModelForImageTextToText.from_pretrained(model_id, **load_kwargs).to(device)
     if adapter_dir is not None:
         from peft import PeftModel
 
         model = PeftModel.from_pretrained(model, str(adapter_dir))
     model.eval()
+    print(
+        f"Loaded HF VLM: device={model.device} dtype={model.dtype} "
+        f"attn={getattr(model.config, '_attn_implementation', '?')}",
+        flush=True,
+    )
     return model, processor
+
+
+def load_vllm_engine(model_id: str, adapter_dir: Path | None = None):
+    """Load vLLM offline engine + HF processor for fast batched Qwen3-VL inference."""
+    from transformers import AutoProcessor
+    from vllm import LLM
+
+    processor = AutoProcessor.from_pretrained(model_id)
+    llm = LLM(
+        model=model_id,
+        dtype="bfloat16",
+        limit_mm_per_prompt={"image": 2},
+        gpu_memory_utilization=0.85,
+        max_model_len=4096,
+        enable_lora=(adapter_dir is not None),
+        max_lora_rank=64,
+    )
+    return llm, processor
+
+
+def make_vllm_batch_generate_fn(
+    llm,
+    processor,
+    adapter_dir: Path | None = None,
+    max_new_tokens: int = 192,
+    do_sample: bool = False,
+    temperature: float = 0.7,
+):
+    """Build a vLLM batched `(messages_batch, images_batch) -> list[str]` callable."""
+    from vllm import SamplingParams
+
+    lora_req = None
+    if adapter_dir is not None:
+        from vllm.lora.request import LoRARequest
+
+        lora_req = LoRARequest("detective_lora", 1, str(adapter_dir))
+
+    params = SamplingParams(
+        max_tokens=max_new_tokens,
+        temperature=temperature if do_sample else 0.0,
+    )
+
+    def _generate_batch(messages_batch: list[list[dict]], images_batch: list[list]) -> list[str]:
+        if not messages_batch:
+            return []
+        requests = []
+        for msgs, imgs in zip(messages_batch, images_batch):
+            prompt = processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+            mm_img = imgs[0] if len(imgs) == 1 else imgs
+            requests.append({"prompt": prompt, "multi_modal_data": {"image": mm_img}})
+        outputs = llm.generate(requests, sampling_params=params, lora_request=lora_req, use_tqdm=False)
+        return [o.outputs[0].text.strip() for o in outputs]
+
+    return _generate_batch
 
 
 def make_generate_fn(model, processor, max_new_tokens: int = 160, do_sample: bool = False, temperature: float = 0.7):
@@ -179,6 +243,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tar", type=Path, required=True)
     parser.add_argument("--candidates", type=Path, default=None)
     parser.add_argument("--mode", choices=("base", "hybrid"), default="hybrid")
+    parser.add_argument("--backend", choices=("hf", "vllm"), default="hf")
     parser.add_argument("--model-id", default=DEFAULT_VLM_MODEL)
     parser.add_argument("--adapter", type=Path, default=None)
     parser.add_argument("--gate-conf", type=float, default=None)
@@ -207,8 +272,18 @@ def main(argv: list[str] | None = None) -> None:
         raise FileNotFoundError(f"No .tar shards found at {args.tar}")
 
     cand_map = load_candidates_map(args.candidates) if args.mode == "hybrid" else {}
-    model, processor = load_vlm(args.model_id, adapter_dir=args.adapter)
-    gen_batch_fn = make_batch_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=False)
+    if args.backend == "vllm":
+        llm, processor = load_vllm_engine(args.model_id, adapter_dir=args.adapter)
+        gen_batch_fn = make_vllm_batch_generate_fn(
+            llm,
+            processor,
+            adapter_dir=args.adapter,
+            max_new_tokens=args.max_new_tokens,
+            do_sample=False,
+        )
+    else:
+        model, processor = load_vlm(args.model_id, adapter_dir=args.adapter)
+        gen_batch_fn = make_batch_generate_fn(model, processor, max_new_tokens=args.max_new_tokens, do_sample=False)
 
     pred_file = None
     if args.out_predictions is not None:
