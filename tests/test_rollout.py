@@ -1,7 +1,7 @@
 from PIL import Image
 import pytest
 
-from detective.rollout import compute_detective_metrics, run_two_turn_rollout
+from detective.rollout import compute_detective_metrics, run_two_turn_rollout, run_two_turn_rollout_batch
 
 
 def test_run_two_turn_rollout_direct_and_zoom():
@@ -39,6 +39,32 @@ def test_run_two_turn_rollout_direct_and_zoom():
     assert len(calls) == 2
     # Turn 2 crop uses native 1200x800 pixels: (300/1000*1200, 300/1000*800) = (360, 240)
     assert calls[1] == (4, 2, (360, 240))
+
+
+def test_run_two_turn_rollout_batch_mixed_direct_and_zoom():
+    imgs = [Image.new("RGB", (1200, 800), (i * 40, 120, 140)) for i in range(3)]
+    batch_sizes: list[int] = []
+
+    def fake_gen_batch(msgs_batch, imgs_batch):
+        batch_sizes.append(len(msgs_batch))
+        if len(batch_sizes) == 1:
+            assert len(msgs_batch) == 3
+            return [
+                '<clues>Direct.</clues><guess>{"country": "CA", "lat": 43.47, "lon": -80.54}</guess>',
+                "<zoom>[100, 200, 400, 500]</zoom>",
+                "<zoom>[0, 0, 10, 10]</zoom>",  # invalid (< 2% area)
+            ]
+        assert len(msgs_batch) == 1
+        assert len(imgs_batch[0]) == 2
+        assert imgs_batch[0][1].size == (360, 240)
+        return ['<clues>Zoomed.</clues><guess>{"country": "JP", "lat": 35.68, "lon": 139.76}</guess>']
+
+    res = run_two_turn_rollout_batch(imgs, [None, None, None], fake_gen_batch, allow_zoom=True)
+    assert batch_sizes == [3, 1]
+    assert [r["used_zoom"] for r in res] == [False, True, True]
+    assert [r["zoom_valid"] for r in res] == [True, True, False]
+    assert res[1]["turn2"] is not None
+    assert res[2]["turn2"] is None
 
 
 def test_compute_detective_metrics_zoom_flip_rate():
