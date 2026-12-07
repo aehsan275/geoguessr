@@ -10,6 +10,7 @@ COMMANDS = {
     "eval-instinct": "instinct.infer_candidates",
     "select-detective": "detective.select_samples",
     "eval-detective": "detective.eval_detective",
+    "train-sft": "detective.train_sft",
     "train-grpo": "detective.train_grpo",
     "budget": "infra.budget",
     "gcp": "infra.gcp_vm",

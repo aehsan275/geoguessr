@@ -31,9 +31,10 @@ def test_train_grpo_parse_args():
     assert resumed.rollout_backend == "hf"
     assert resumed.rollout_chunk == 64
 
-    vllm_args = parse_args(["--candidates", "cands.jsonl", "--rollout-backend", "vllm", "--rollout-chunk", "32"])
+    vllm_args = parse_args(["--candidates", "cands.jsonl", "--rollout-backend", "vllm", "--rollout-chunk", "32", "--rerank"])
     assert vllm_args.rollout_backend == "vllm"
     assert vllm_args.rollout_chunk == 32
+    assert vllm_args.rerank is True
 
 
 def test_reconstruct_rollout_from_record():
@@ -68,3 +69,18 @@ def test_reconstruct_rollout_from_record():
     assert direct_ro["used_zoom"] is False
     assert len(direct_ro["final_images"]) == 1
     assert len(direct_ro["final_messages"]) == 2
+
+    rerank_ro = reconstruct_rollout_from_record(
+        img,
+        top5=[{"country_iso2": "CA", "region": "ON", "lat": 43.47, "lon": -80.54, "confidence": 0.7}],
+        rec={
+            "turn1": "<clues>Canadian sign.</clues><pick>1</pick>",
+            "turn2": None,
+            "used_zoom": False,
+            "zoom_valid": True,
+            "zoom_box": None,
+        },
+        rerank=True,
+    )
+    assert rerank_ro["rerank"] is True
+    assert "<pick>" in rerank_ro["final_messages"][1]["content"][1]["text"]

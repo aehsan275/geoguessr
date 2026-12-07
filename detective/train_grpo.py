@@ -10,8 +10,13 @@ from PIL import Image
 
 from data.dataset import iter_tar_samples
 from detective.eval_detective import DEFAULT_VLM_MODEL, load_candidates_map, make_batch_generate_fn
-from detective.prompts import build_turn1_messages, build_turn2_messages
-from detective.rewards import score_completion
+from detective.prompts import (
+    build_rerank_turn1_messages,
+    build_rerank_turn2_messages,
+    build_turn1_messages,
+    build_turn2_messages,
+)
+from detective.rewards import score_completion, score_rerank_completion
 from detective.rollout import run_two_turn_rollout_batch
 from detective.zoom_env import ZoomBox, crop_native_resolution, resize_turn1_view
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
@@ -57,7 +62,12 @@ def _completion_token_logprobs(model, processor, messages: list[dict], images: l
 def _rollout_token_logprobs(model, processor, rollout: dict):
     import torch
 
-    t1_msgs = build_turn1_messages(top5=rollout["top5"], allow_zoom=True)
+    use_rerank = bool(rollout.get("rerank", False)) and rollout["top5"] is not None
+    t1_msgs = (
+        build_rerank_turn1_messages(top5=rollout["top5"], allow_zoom=True)
+        if use_rerank
+        else build_turn1_messages(top5=rollout["top5"], allow_zoom=True)
+    )
     lp1 = _completion_token_logprobs(model, processor, t1_msgs, [rollout["final_images"][0]], rollout["turn1"])
     if rollout["turn2"] is None:
         return lp1
@@ -93,6 +103,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-new-tokens", type=int, default=160)
     parser.add_argument("--eval-every", type=int, default=100)
     parser.add_argument("--lora-r", type=int, default=16)
+    parser.add_argument("--rerank", action="store_true")
     parser.add_argument("--resume-adapter", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
@@ -148,10 +159,20 @@ def _load_trainable_lora(base_model_id: str, adapter_dir: Path | None, lora_r: i
     return model, processor, optimizer
 
 
-def reconstruct_rollout_from_record(image: Image.Image, top5: list[dict] | None, rec: dict) -> dict:
+def reconstruct_rollout_from_record(
+    image: Image.Image,
+    top5: list[dict] | None,
+    rec: dict,
+    rerank: bool = False,
+) -> dict:
     """Reconstruct full rollout dict (messages, images, ZoomBox) from serialized rollout fields."""
     t1_img = resize_turn1_view(image)
-    t1_msgs = build_turn1_messages(top5=top5, allow_zoom=True)
+    use_rerank = bool(rerank and top5 is not None)
+    t1_msgs = (
+        build_rerank_turn1_messages(top5=top5, allow_zoom=True)
+        if use_rerank
+        else build_turn1_messages(top5=top5, allow_zoom=True)
+    )
     box_list = rec.get("zoom_box")
     box_obj = ZoomBox(*box_list) if box_list else None
     used_zoom = bool(rec.get("used_zoom", False))
@@ -161,7 +182,11 @@ def reconstruct_rollout_from_record(image: Image.Image, top5: list[dict] | None,
 
     if used_zoom and zoom_valid and box_obj is not None and turn2 is not None:
         crop_img = crop_native_resolution(image, box_obj)
-        t2_msgs = build_turn2_messages(t1_msgs, turn1, box_obj)
+        t2_msgs = (
+            build_rerank_turn2_messages(t1_msgs, turn1, box_obj)
+            if use_rerank
+            else build_turn2_messages(t1_msgs, turn1, box_obj)
+        )
         return {
             "turn1": turn1,
             "turn2": str(turn2),
@@ -173,6 +198,7 @@ def reconstruct_rollout_from_record(image: Image.Image, top5: list[dict] | None,
             "final_messages": t2_msgs,
             "final_images": [t1_img, crop_img],
             "top5": top5,
+            "rerank": use_rerank,
         }
     return {
         "turn1": turn1,
@@ -185,6 +211,7 @@ def reconstruct_rollout_from_record(image: Image.Image, top5: list[dict] | None,
         "final_messages": t1_msgs,
         "final_images": [t1_img],
         "top5": top5,
+        "rerank": use_rerank,
     }
 
 
@@ -201,20 +228,36 @@ def _apply_grpo_group_step(
     step: int,
     total_steps: int,
     t0: float,
+    rerank: bool = False,
 ) -> float:
     import torch
 
-    rewards = [
-        score_completion(
-            ro["final_text"],
-            float(meta["latitude"]),
-            float(meta["longitude"]),
-            str(meta["country_iso2"]),
-            zoom_box=ro["zoom_box_obj"],
-            used_zoom=ro["used_zoom"],
-        ).total
-        for ro in rollouts
-    ]
+    if rerank and rollouts and rollouts[0].get("top5"):
+        top5 = rollouts[0]["top5"]
+        rewards = [
+            score_rerank_completion(
+                ro["final_text"],
+                float(meta["latitude"]),
+                float(meta["longitude"]),
+                str(meta["country_iso2"]),
+                top5,
+                zoom_box=ro["zoom_box_obj"],
+                used_zoom=ro["used_zoom"],
+            ).total
+            for ro in rollouts
+        ]
+    else:
+        rewards = [
+            score_completion(
+                ro["final_text"],
+                float(meta["latitude"]),
+                float(meta["longitude"]),
+                str(meta["country_iso2"]),
+                zoom_box=ro["zoom_box_obj"],
+                used_zoom=ro["used_zoom"],
+            ).total
+            for ro in rollouts
+        ]
     advs = compute_group_advantages(rewards)
     mean_r = sum(rewards) / len(rewards)
     reward_std = math.sqrt(sum((r - mean_r) ** 2 for r in rewards) / len(rewards))
@@ -278,13 +321,22 @@ def run_vllm_rollout_manifest(manifest_path: Path) -> None:
 
     m = json.loads(manifest_path.read_text(encoding="utf-8"))
     processor = AutoProcessor.from_pretrained(m["base_model"])
-    llm = LLM(
-        model=m["policy_model"],
-        dtype="bfloat16",
-        limit_mm_per_prompt={"image": 2},
-        gpu_memory_utilization=0.85,
-        max_model_len=4096,
-    )
+    adapter_dir = m.get("adapter_dir")
+    llm_kwargs = {
+        "model": m["policy_model"],
+        "dtype": "bfloat16",
+        "limit_mm_per_prompt": {"image": 2},
+        "gpu_memory_utilization": 0.85,
+        "max_model_len": 4096,
+    }
+    lora_req = None
+    if adapter_dir:
+        from vllm.lora.request import LoRARequest
+
+        llm_kwargs["enable_lora"] = True
+        llm_kwargs["max_lora_rank"] = 64
+        lora_req = LoRARequest("detective_adapter", 1, str(adapter_dir))
+    llm = LLM(**llm_kwargs)
     seed_counter = [int(m["seed"])]
 
     def _gen_batch(messages_batch: list[list[dict]], images_batch: list[list]) -> list[str]:
@@ -304,7 +356,10 @@ def run_vllm_rollout_manifest(manifest_path: Path) -> None:
                     seed=seed_counter[0],
                 )
             )
-        outputs = llm.generate(requests, sampling_params=params_list, use_tqdm=False)
+        gen_kwargs = {"sampling_params": params_list, "use_tqdm": False}
+        if lora_req is not None:
+            gen_kwargs["lora_request"] = lora_req
+        outputs = llm.generate(requests, **gen_kwargs)
         return [o.outputs[0].text.strip() for o in outputs]
 
     group_size = int(m["group_size"])
@@ -314,7 +369,13 @@ def run_vllm_rollout_manifest(manifest_path: Path) -> None:
         flat_imgs.extend([img] * group_size)
         flat_top5s.extend([item["top5"]] * group_size)
 
-    flat_rollouts = run_two_turn_rollout_batch(flat_imgs, flat_top5s, _gen_batch, allow_zoom=True)
+    flat_rollouts = run_two_turn_rollout_batch(
+        flat_imgs,
+        flat_top5s,
+        _gen_batch,
+        allow_zoom=True,
+        rerank=bool(m.get("rerank", False)),
+    )
     grouped = []
     for idx in range(len(m["items"])):
         chunk_ro = flat_rollouts[idx * group_size : (idx + 1) * group_size]
@@ -355,10 +416,11 @@ def run_hf_update_manifest(manifest_path: Path) -> None:
     grouped_rollouts = json.loads(Path(m["rollouts_path"]).read_text(encoding="utf-8"))
     t0 = time.perf_counter()
     step = int(m["start_step"])
+    rerank = bool(m.get("rerank", False))
     rewards: list[float] = []
     for item, ro_recs in zip(m["items"], grouped_rollouts):
         img = Image.open(item["image_path"]).convert("RGB")
-        rollouts = [reconstruct_rollout_from_record(img, item["top5"], rec) for rec in ro_recs]
+        rollouts = [reconstruct_rollout_from_record(img, item["top5"], rec, rerank=rerank) for rec in ro_recs]
         step += 1
         rewards.append(
             _apply_grpo_group_step(
@@ -373,6 +435,7 @@ def run_hf_update_manifest(manifest_path: Path) -> None:
                 step=step,
                 total_steps=int(m["total_steps"]),
                 t0=t0,
+                rerank=rerank,
             )
         )
 
@@ -437,7 +500,9 @@ def _train_grpo_vllm_chunks(args: argparse.Namespace, watchdog: BudgetWatchdog) 
                 items = _collect_chunk(sample_iter, chunk_n)
                 if not items:
                     break
-                policy_model = str(merged_dir) if (merged_dir / "config.json").exists() else args.model_id
+                has_merged = (merged_dir / "config.json").exists()
+                policy_model = str(merged_dir) if has_merged else args.model_id
+                init_adapter = str(adapter_dir) if (not has_merged and (adapter_dir / "adapter_config.json").exists()) else None
                 rollout_manifest = args.out_dir / f"vllm_manifest_{chunk_idx}.json"
                 rollouts_path = args.out_dir / f"vllm_rollouts_{chunk_idx}.json"
                 rollout_manifest.write_text(
@@ -445,9 +510,11 @@ def _train_grpo_vllm_chunks(args: argparse.Namespace, watchdog: BudgetWatchdog) 
                         {
                             "policy_model": policy_model,
                             "base_model": args.model_id,
+                            "adapter_dir": init_adapter,
                             "group_size": args.group_size,
                             "temperature": args.temperature,
                             "max_new_tokens": args.max_new_tokens,
+                            "rerank": args.rerank,
                             "seed": args.seed + chunk_idx * 1000,
                             "out_path": str(rollouts_path),
                             "items": [{"id": x["id"], "image_path": x["image_path"], "top5": x["top5"]} for x in items],
@@ -480,6 +547,7 @@ def _train_grpo_vllm_chunks(args: argparse.Namespace, watchdog: BudgetWatchdog) 
                             "kl_coef": args.kl_coef,
                             "clip_eps": args.clip_eps,
                             "lora_r": args.lora_r,
+                            "rerank": args.rerank,
                             "seed": args.seed,
                         }
                     ),
@@ -562,9 +630,11 @@ def train_grpo(args: argparse.Namespace) -> dict:
                         [cand["top5"]] * args.group_size,
                         gen_batch_fn,
                         allow_zoom=True,
+                        rerank=args.rerank,
                     )
                     for ro in rollouts:
                         ro["top5"] = cand["top5"]
+                        ro["rerank"] = args.rerank
                     step += 1
                     rewards_hist.append(
                         _apply_grpo_group_step(
@@ -579,6 +649,7 @@ def train_grpo(args: argparse.Namespace) -> dict:
                             step=step,
                             total_steps=args.steps,
                             t0=t0,
+                            rerank=args.rerank,
                         )
                     )
                     if step % 5 == 0:
