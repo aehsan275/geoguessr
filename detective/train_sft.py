@@ -140,16 +140,16 @@ def train_sft(args: argparse.Namespace) -> dict:
                 if cand is None or not cand.get("top5"):
                     continue
                 ex = build_sft_example(img, meta, cand)
-                turn_losses = []
+                n_turns = len(ex["turns"])
+                sample_loss_val = 0.0
                 for msgs, imgs, reply in ex["turns"]:
                     lp = _completion_token_logprobs(model, processor, msgs, imgs, reply)
-                    turn_losses.append(-lp.mean())
-                sample_loss = sum(turn_losses) / len(turn_losses)
-                scaled_loss = sample_loss / max(1, args.grad_accum)
-                scaled_loss.backward()
+                    turn_loss = -lp.mean()
+                    sample_loss_val += float(turn_loss.detach()) / n_turns
+                    (turn_loss / (n_turns * max(1, args.grad_accum))).backward()
 
                 samples_seen += 1
-                accum_loss += float(sample_loss.detach())
+                accum_loss += sample_loss_val
                 accum_count += 1
 
                 if accum_count >= max(1, args.grad_accum):
