@@ -1,0 +1,16 @@
+{
+  "count": 5000,
+  "mean_score_5000": 4172.79,
+  "mean_score_25000": 20863.93,
+  "median_km": 93.19,
+  "mean_km": 800.43,
+  "country_acc": 0.8248,
+  "recall_25km": 0.1884,
+  "recall_200km": 0.6632,
+  "recall_750km": 0.836,
+  "format_pass_rate": 0.995,
+  "zoom_rate": 0.028,
+  "zoom_valid_rate": 0.9929,
+  "zoom_flip_rate": 0.5071,
+  "mean_delta_score_vs_instinct": -119.62
+}
