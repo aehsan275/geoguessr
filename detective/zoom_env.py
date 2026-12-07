@@ -45,7 +45,7 @@ def parse_zoom_tag(text: str) -> tuple[ZoomBox | None, str | None]:
 
 def validate_zoom_box(
     box: ZoomBox,
-    min_area_frac: float = 0.02,
+    min_area_frac: float = 0.0025,
     max_area_frac: float = 0.40,
 ) -> tuple[bool, str | None]:
     """Verify normalized [0, 1000] bounds, orientation, and allowed area fraction."""

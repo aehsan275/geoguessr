@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 70.332,
+  "total_cad": 83.6035,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -120,6 +120,97 @@
       "elapsed_seconds": 14169.0,
       "cost_cad": 12.575,
       "timestamp_utc": "2026-12-06T19:26:46Z"
+    },
+    {
+      "label": "phase-2-probe-val200-attempt1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 214.0,
+      "cost_cad": 0.1899,
+      "timestamp_utc": "2026-12-06T19:49:45Z"
+    },
+    {
+      "label": "phase-2-probe-val200-attempt2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 225.0,
+      "cost_cad": 0.1997,
+      "timestamp_utc": "2026-12-06T20:07:16Z"
+    },
+    {
+      "label": "phase-2-probe-val200-attempt3-stopped",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 1030.0,
+      "cost_cad": 0.9141,
+      "timestamp_utc": "2026-12-06T20:24:59Z"
+    },
+    {
+      "label": "phase-2-probe-val200-attempt4-stopped",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 813.0,
+      "cost_cad": 0.7215,
+      "timestamp_utc": "2026-12-06T20:40:02Z"
+    },
+    {
+      "label": "phase-2-probe-val200-attempt5",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 368.0,
+      "cost_cad": 0.3266,
+      "timestamp_utc": "2026-12-06T20:51:52Z"
+    },
+    {
+      "label": "phase-2-probe-val200-vllm",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 688.0,
+      "cost_cad": 0.6106,
+      "timestamp_utc": "2026-12-06T21:09:35Z"
+    },
+    {
+      "label": "phase-2-prep-40k-and-v2-probe",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 869.0,
+      "cost_cad": 0.7712,
+      "timestamp_utc": "2026-12-06T21:29:46Z"
+    },
+    {
+      "label": "phase-2-grpo-sanity-attempt1-stopped",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 1006.0,
+      "cost_cad": 0.8928,
+      "timestamp_utc": "2026-12-06T21:49:50Z"
+    },
+    {
+      "label": "phase-2-grpo-sanity-attempt2-stopped",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 1045.0,
+      "cost_cad": 0.9274,
+      "timestamp_utc": "2026-12-06T22:08:18Z"
+    },
+    {
+      "label": "phase-2-grpo-sanity-attempt3-preempted",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 100.0,
+      "cost_cad": 0.0887,
+      "timestamp_utc": "2026-12-06T22:25:45Z"
+    },
+    {
+      "label": "phase-2-grpo-sanity-128steps",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 1395.0,
+      "cost_cad": 1.2381,
+      "timestamp_utc": "2026-12-06T22:52:41Z"
+    },
+    {
+      "label": "phase-2-grpo-512steps-total",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 5100.0,
+      "cost_cad": 4.5263,
+      "timestamp_utc": "2026-12-07T00:24:50Z"
+    },
+    {
+      "label": "phase-2-eval-test5000-suite",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 2101.0,
+      "cost_cad": 1.8646,
+      "timestamp_utc": "2026-12-07T01:08:01Z"
     }
   ]
 }

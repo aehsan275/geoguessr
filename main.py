@@ -8,6 +8,9 @@ COMMANDS = {
     "smoke": "instinct.smoke_test",
     "train-instinct": "instinct.train_instinct",
     "eval-instinct": "instinct.infer_candidates",
+    "select-detective": "detective.select_samples",
+    "eval-detective": "detective.eval_detective",
+    "train-grpo": "detective.train_grpo",
     "budget": "infra.budget",
     "gcp": "infra.gcp_vm",
 }
