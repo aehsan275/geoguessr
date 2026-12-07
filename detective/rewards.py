@@ -5,11 +5,12 @@ import re
 
 import numpy as np
 
-from common.geo import haversine_km, normalize_country_iso2
+from common.geo import geoguessr_score, haversine_km, normalize_country_iso2
 from detective.zoom_env import ZoomBox, is_finite_number, validate_zoom_box
 
 CLUES_TAG_RE = re.compile(r"<clues>(.*?)</clues>", re.DOTALL | re.IGNORECASE)
 GUESS_TAG_RE = re.compile(r"<guess>(.*?)</guess>", re.DOTALL | re.IGNORECASE)
+PICK_TAG_RE = re.compile(r"<pick>\s*(\d+)\s*</pick>", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -173,3 +174,93 @@ def compute_batch_rewards(
         "country_acc": sum(b.country_match for b in breakdowns) / n,
         "zoom_valid_rate": sum(zoom_attempts) / len(zoom_attempts) if zoom_attempts else 1.0,
     }
+
+
+def parse_pick_tag(text: str, max_k: int = 5) -> tuple[int | None, str | None]:
+    """Parse <pick>k</pick> where 1 <= k <= max_k. Returns (k, error_reason)."""
+    matches = PICK_TAG_RE.findall(text or "")
+    if not matches:
+        return None, "missing <pick> tag"
+    try:
+        k = int(matches[-1])
+    except ValueError:
+        return None, "non-integer <pick> value"
+    if not (1 <= k <= max_k):
+        return None, f"<pick> out of range: {k}"
+    return k, None
+
+
+def score_rerank_completion(
+    text: str,
+    gt_lat: float,
+    gt_lon: float,
+    gt_country: str,
+    top5: list[dict],
+    zoom_box: ZoomBox | None = None,
+    used_zoom: bool = False,
+) -> RewardBreakdown:
+    """Score a Top-5 reranking completion with GeoGuessr score delta vs #1."""
+    if not top5:
+        return RewardBreakdown(
+            total=-0.5,
+            r_format=-0.5,
+            r_geo=0.0,
+            r_fine=0.0,
+            r_country=0.0,
+            format_valid=False,
+            zoom_valid=not used_zoom,
+            distance_km=None,
+            country_match=False,
+            error_reason="empty top5 candidates",
+        )
+
+    clues_matches = CLUES_TAG_RE.findall(text or "")
+    clues_ok = bool(clues_matches and len(clues_matches[-1].strip()) >= 15)
+    pick_k, pick_err = parse_pick_tag(text, max_k=len(top5))
+
+    zoom_ok = True
+    if used_zoom:
+        zoom_ok = zoom_box is not None and validate_zoom_box(zoom_box)[0]
+
+    format_valid = clues_ok and pick_k is not None
+    r_format = 0.05 if (format_valid and zoom_ok) else -0.5
+
+    if pick_k is None:
+        return RewardBreakdown(
+            total=-0.5,
+            r_format=-0.5,
+            r_geo=0.0,
+            r_fine=0.0,
+            r_country=0.0,
+            format_valid=False,
+            zoom_valid=zoom_ok,
+            distance_km=None,
+            country_match=False,
+            error_reason=pick_err or "missing <pick>",
+        )
+
+    chosen = top5[pick_k - 1]
+    top1 = top5[0]
+    d_chosen = haversine_km(float(chosen["lat"]), float(chosen["lon"]), float(gt_lat), float(gt_lon))
+    d_top1 = haversine_km(float(top1["lat"]), float(top1["lon"]), float(gt_lat), float(gt_lon))
+    s_chosen = geoguessr_score(d_chosen)
+    s_top1 = geoguessr_score(d_top1)
+    score_delta = (s_chosen - s_top1) / 500.0
+    r_zoom_gain = 0.1 if (used_zoom and zoom_ok and s_chosen > s_top1) else 0.0
+
+    chosen_cc = normalize_country_iso2(str(chosen.get("country_iso2", "")))
+    gt_cc = normalize_country_iso2(gt_country)
+    country_match = bool(chosen_cc and gt_cc and chosen_cc == gt_cc)
+
+    return RewardBreakdown(
+        total=float(score_delta + r_format + r_zoom_gain),
+        r_format=r_format,
+        r_geo=float(score_delta),
+        r_fine=float(r_zoom_gain),
+        r_country=0.0,
+        format_valid=format_valid,
+        zoom_valid=zoom_ok,
+        distance_km=d_chosen,
+        country_match=country_match,
+        error_reason=None if (format_valid and zoom_ok) else "short <clues> or invalid <zoom>",
+    )

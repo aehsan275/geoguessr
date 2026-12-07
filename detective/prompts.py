@@ -8,6 +8,73 @@ SYSTEM_PROMPT = (
     '<guess>{"country": "ISO2", "lat": 0.0, "lon": 0.0}</guess>.'
 )
 
+RERANK_SYSTEM_PROMPT = (
+    "You are an expert GeoGuessr NMPZ Detective. Given a street-view image and 5 candidate "
+    "locations from a retrieval model, inspect road markings, signage, license plates, poles, "
+    "bollards, architecture, vegetation, and sun angle to select the single best candidate (1-5). "
+    "Be concise and output ONLY the requested XML tags with no extra prose."
+)
+
+
+def build_rerank_turn1_messages(top5: list[dict], allow_zoom: bool = True) -> list[dict]:
+    """Build Turn-1 messages for Top-5 constrained reranking (+ optional zoom)."""
+    cand_block = format_candidates_block(top5)
+    if allow_zoom:
+        instruction = (
+            "Inspect this street-view overview and the 5 candidate locations below.\n"
+            f"{cand_block}\n"
+            "If you need a closer look at signs, plates, poles, or road text, reply ONLY with:\n"
+            "<zoom>[x1, y1, x2, y2]</zoom> (normalized 0-1000 coordinates).\n"
+            "Otherwise, reply ONLY with:\n"
+            "<clues>1 short sentence of key visual clues</clues>\n"
+            "<pick>k</pick> where k is an integer from 1 to 5."
+        )
+    else:
+        instruction = (
+            "Inspect this street-view image and the 5 candidate locations below.\n"
+            f"{cand_block}\n"
+            "Reply ONLY with:\n"
+            "<clues>1 short sentence of key visual clues</clues>\n"
+            "<pick>k</pick> where k is an integer from 1 to 5."
+        )
+    return [
+        {"role": "system", "content": RERANK_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": [
+                {"type": "image"},
+                {"type": "text", "text": instruction},
+            ],
+        },
+    ]
+
+
+def build_rerank_turn2_messages(
+    turn1_messages: list[dict],
+    turn1_reply: str,
+    box: ZoomBox,
+) -> list[dict]:
+    """Build Turn-2 messages appending the high-resolution zoom crop for Top-5 reranking."""
+    return [
+        *turn1_messages,
+        {"role": "assistant", "content": turn1_reply},
+        {
+            "role": "user",
+            "content": [
+                {"type": "image"},
+                {
+                    "type": "text",
+                    "text": (
+                        f"Here is the high-resolution crop for [{box.x1}, {box.y1}, {box.x2}, {box.y2}]. "
+                        "Now select the single best candidate (1-5). Reply ONLY with:\n"
+                        "<clues>1 short sentence of key visual clues</clues>\n"
+                        "<pick>k</pick> where k is an integer from 1 to 5."
+                    ),
+                },
+            ],
+        },
+    ]
+
 
 def format_candidates_block(top5: list[dict]) -> str:
     """Format Stage 1 Instinct top-5 candidates into concise ranked lines."""

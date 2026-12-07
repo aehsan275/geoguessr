@@ -76,3 +76,17 @@ def test_crop_enforces_min_px_and_resize_preserves_aspect():
     small = Image.new("RGB", (400, 300))
     assert resize_turn1_view(small, max_side=560).size == (400, 300)
 
+
+def test_find_salient_zoom_box_selects_high_gradient_quadrant():
+    from detective.zoom_env import find_salient_zoom_box
+
+    img = Image.new("RGB", (1000, 1000), color=(128, 128, 128))
+    draw = ImageDraw.Draw(img)
+    # Paint high-contrast stripes in bottom-right window [650, 650, 950, 950]
+    for x in range(660, 940, 8):
+        draw.line([(x, 660), (x, 940)], fill=(255, 255, 255), width=3)
+    box = find_salient_zoom_box(img)
+    assert box == ZoomBox(650, 650, 950, 950)
+    ok, _ = validate_zoom_box(box)
+    assert ok is True
+
