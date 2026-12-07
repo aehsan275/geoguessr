@@ -16,6 +16,7 @@
 | Instinct + Zoom-GRPO-128 Detective (ungated) | 4,172.79 | 20,863.93 | 82.48% | 93.19 km | 99.50% | 2.80% | **50.71%** |
 | Instinct + Zoom-GRPO-512 Detective (ungated) | 4,197.10 | 20,985.52 | 82.50% | 93.67 km | **99.94%** | 0.00% | — |
 | Instinct + Zoom-GRPO-512 (`gate < 0.05`, 424/5k) | 4,291.38 | 21,456.90 | 84.52% | **84.84 km** | **99.94%** | 0.00% | — |
+| Phase 2B: Instinct + `Qwen3-VL-8B` SFT+GRPO Rerank (`gate < 0.20`) | 4,281.47 | 21,407.33 | 83.72% | 88.91 km | 99.78% | 49.76% | 16.80% |
 
 Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, `52.51 km` top-5 minimum median error, `20.26%` @ 25 km, `68.98%` @ 200 km, `86.40%` @ 750 km.
 
@@ -31,6 +32,12 @@ Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, 
 | Zoom-GRPO-128 (`gate < 0.05`) | 4,219.66 | **88.5%** | 101.66 km | 99.5% |
 | Zoom-GRPO-512 Hybrid (ungated) | 4,154.55 | 87.5% | 123.94 km | **100.0%** |
 | Zoom-GRPO-512 (`gate < 0.05`) | **4,219.91** | **88.5%** | **101.66 km** | **100.0%** |
+| Phase 2B: Zero-shot `Qwen3-VL-8B` Rerank (ungated) | 4,149.17 | 85.0% | 132.75 km | 100.0% |
+| Phase 2B: SFT `Qwen3-VL-8B` Rerank (ungated, 2k OOF) | 4,208.43 | 86.0% | 101.98 km | 100.0% |
+| Phase 2B: SFT `Qwen3-VL-8B` Rerank (`gate < 0.20`) | 4,214.30 | — | — | 100.0% |
+| Phase 2B: SFT+GRPO `Qwen3-VL-8B` Rerank (Base-KL, ungated) | 4,163.75 | 85.0% | 107.70 km | 100.0% |
+| Phase 2B: SFT+GRPO `Qwen3-VL-8B` Rerank (SFT-ref KL, ungated) | 4,192.19 | 85.5% | 130.95 km | 99.0% |
+| Phase 2B: SFT+GRPO `Qwen3-VL-8B` Rerank (SFT-ref KL, `gate < 0.20`) | **4,214.65** | — | — | 99.0% |
 
 ## Key Engineering Takeaways
 
@@ -38,7 +45,7 @@ Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, 
 2. **Stage 1 Instinct remains the strongest primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) edges out even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`, `-1.02` pts/round) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot reliably outperform a 1M-image fine-tuned `SigLIP-SO400M` (`84.56%`).
 3. **Phase 3 architecture decision:** Use Stage 1 Instinct (`21,462.02 / 25,000`) as the primary coordinate predictor and the Zoom-GRPO Detective as the optional visual-clue & `<zoom>` reasoning sidecar.
 
-## Cloud Spend Summary (Phases 0–2)
+## Cloud Spend Summary (Phases 0–2B)
 
-- **Live GCP Billing Credits Used:** `CA$77.21` (`CA$350.01` remaining of `CA$427.22` Welcome Credit).
-- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$83.6035` against the `CA$400.00` hard cap.
+- **Live GCP Billing Credits Used:** `CA$86.73` (`CA$340.49` remaining of `CA$427.22` Welcome Credit, `CA$0.00` out-of-pocket).
+- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$96.4934` against the `CA$400.00` hard cap.
