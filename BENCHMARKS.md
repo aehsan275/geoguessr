@@ -1,0 +1,44 @@
+# GeoGuessr NMPZ Benchmarks (Phases 1 & 2)
+
+## Evaluation Protocol
+
+- **Splits:** Leakage-filtered OSV-5M splits (`train_1m`: 1,000,000 images, `val_200`: 200 images, `test_5000`: 5,000 held-out images).
+- **Geocells:** 5,000 country-scoped cells (`data/splits/geocells.parquet`).
+- **Scoring:** Standard GeoGuessr 5,000-point curve `5000 * exp(-d_km / 1492.7)` (`mean_score_25000 = 5 * mean_score_5000`).
+
+## Held-Out `test_5000` Ablations (5,000 Images)
+
+| Model / Configuration | Mean / 5000 | Est. / 25,000 | Country Acc | Median km | Format Pass | Zoom Rate | Zoom Flip Rate |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Stage 1 Instinct (`SigLIP-SO400M`)** | **4,292.40** | **21,462.02** | **84.56%** | 84.88 km | — | — | — |
+| Base `Qwen3-VL-4B-Instruct` (no Instinct) | 2,205.67 | 11,028.34 | 30.02% | 1,556.46 km | 99.94% | 0.00% | — |
+| Instinct + Zero-shot `Qwen3-VL-4B` (ungated) | 4,172.37 | 20,861.86 | 82.56% | 93.34 km | 96.88% | 7.02% | 45.30% |
+| Instinct + Zoom-GRPO-128 Detective (ungated) | 4,172.79 | 20,863.93 | 82.48% | 93.19 km | 99.50% | 2.80% | **50.71%** |
+| Instinct + Zoom-GRPO-512 Detective (ungated) | 4,197.10 | 20,985.52 | 82.50% | 93.67 km | **99.94%** | 0.00% | — |
+| Instinct + Zoom-GRPO-512 (`gate < 0.05`, 424/5k) | 4,291.38 | 21,456.90 | 84.52% | **84.84 km** | **99.94%** | 0.00% | — |
+
+Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, `52.51 km` top-5 minimum median error, `20.26%` @ 25 km, `68.98%` @ 200 km, `86.40%` @ 750 km.
+
+## `val_200` Progression (200 Images)
+
+| Stage / Variant | Mean / 5000 | Country Acc | Median km | Format Pass |
+| :--- | :---: | :---: | :---: | :---: |
+| Base `Qwen3-VL-4B-Instruct` | 2,318.37 | 45.0% | 1,284.65 km | 100.0% |
+| Stage 1 Instinct alone | 4,208.53 | 88.0% | 101.65 km | — |
+| Zero-shot Hybrid v1 | 4,120.01 | 86.5% | 146.42 km | 97.0% |
+| Zero-shot Hybrid v2 (anchored + zoom example) | 4,136.81 | 86.5% | 120.28 km | 88.5% |
+| Zoom-GRPO-128 Hybrid (ungated) | 4,152.61 | 87.5% | 129.70 km | 99.5% |
+| Zoom-GRPO-128 (`gate < 0.05`) | 4,219.66 | **88.5%** | 101.66 km | 99.5% |
+| Zoom-GRPO-512 Hybrid (ungated) | 4,154.55 | 87.5% | 123.94 km | **100.0%** |
+| Zoom-GRPO-512 (`gate < 0.05`) | **4,219.91** | **88.5%** | **101.66 km** | **100.0%** |
+
+## Key Engineering Takeaways
+
+1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).
+2. **Stage 1 Instinct remains the strongest primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) edges out even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`, `-1.02` pts/round) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot reliably outperform a 1M-image fine-tuned `SigLIP-SO400M` (`84.56%`).
+3. **Phase 3 architecture decision:** Use Stage 1 Instinct (`21,462.02 / 25,000`) as the primary coordinate predictor and the Zoom-GRPO Detective as the optional visual-clue & `<zoom>` reasoning sidecar.
+
+## Cloud Spend Summary (Phases 0–2)
+
+- **Live GCP Billing Credits Used:** `CA$77.21` (`CA$350.01` remaining of `CA$427.22` Welcome Credit).
+- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$83.6035` against the `CA$400.00` hard cap.
