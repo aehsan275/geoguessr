@@ -184,11 +184,12 @@ def pack_train_shards(
     gcs_out: str | None = None,
     delete_local_after_upload: bool = True,
     watchdog: BudgetWatchdog | None = None,
+    split_name: str = "train_1m",
 ) -> dict:
-    """Pack `train_1m` images across OSV-5M train zip indices `[start, end)` resumably."""
+    """Pack `split_name` images across OSV-5M train zip indices `[start, end)` resumably."""
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
-    train_lookup = load_split_lookup(splits_dir / "train_1m.parquet")
+    train_lookup = load_split_lookup(splits_dir / f"{split_name}.parquet")
     remote_existing = _list_remote_shards(gcs_out) if gcs_out else set()
     shards: dict[str, dict] = {}
     written_total = 0
@@ -206,7 +207,7 @@ def pack_train_shards(
                 abort_event.set()
                 raise
 
-        tar_name = f"train_1m_{key}.tar"
+        tar_name = f"{split_name}_{key}.tar"
         out_tar = out_dir / tar_name
         if tar_name in remote_existing:
             return key, {"status": "skipped_remote", "tar": f"{gcs_out.rstrip('/')}/{tar_name}"}, 0, 0
@@ -233,7 +234,8 @@ def pack_train_shards(
             "aborted_for_budget": aborted,
             "shards": ordered_shards,
         }
-        (out_dir / "train_pack_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        manifest_name = "train_pack_manifest.json" if split_name == "train_1m" else f"{split_name}_pack_manifest.json"
+        (out_dir / manifest_name).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         return manifest
 
     try:
@@ -276,6 +278,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--gcs-out", default=None)
     parser.add_argument("--keep-local", action="store_true")
+    parser.add_argument("--split-name", default="train_1m")
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
     parser.add_argument("--run-cap-cad", type=float, default=None)
     parser.add_argument("--hard-cap-cad", type=float, default=HARD_CAP_CAD)
@@ -304,6 +307,7 @@ def main(argv: list[str] | None = None) -> None:
                 gcs_out=args.gcs_out,
                 delete_local_after_upload=not args.keep_local,
                 watchdog=watchdog,
+                split_name=args.split_name,
             )
         except BudgetExceededError as exc:
             print(f"ABORTED PACKING: {exc}")
