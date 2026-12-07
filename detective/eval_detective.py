@@ -8,7 +8,6 @@ from data.dataset import iter_tar_samples
 from detective.rewards import parse_final_completion
 from detective.rollout import compute_detective_metrics, run_two_turn_rollout_batch
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
-from instinct.infer_candidates import write_candidates_jsonl
 
 DEFAULT_VLM_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
 
@@ -188,24 +187,6 @@ def make_vllm_batch_generate_fn(
         return [o.outputs[0].text.strip() for o in outputs]
 
     return _generate_batch
-
-
-def make_generate_fn(model, processor, max_new_tokens: int = 160, do_sample: bool = False, temperature: float = 0.7):
-    """Build a `(messages, images) -> reply_str` callable for `run_two_turn_rollout`."""
-    import torch
-
-    def _generate(messages: list[dict], images: list) -> str:
-        prompt = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        inputs = processor(text=[prompt], images=images, padding=True, return_tensors="pt").to(model.device)
-        gen_kwargs = {"max_new_tokens": max_new_tokens, "do_sample": do_sample, "use_cache": True}
-        if do_sample:
-            gen_kwargs["temperature"] = temperature
-        with torch.inference_mode():
-            out_ids = model.generate(**inputs, **gen_kwargs)
-        trimmed = out_ids[0, inputs["input_ids"].shape[1] :]
-        return processor.decode(trimmed, skip_special_tokens=True).strip()
-
-    return _generate
 
 
 def make_batch_generate_fn(
