@@ -2,7 +2,12 @@ import numpy as np
 from PIL import Image
 
 from common.geo import geoguessr_score, haversine_km, normalize_country_iso2
-from detective.prompts import build_turn1_messages, build_turn2_messages
+from detective.prompts import (
+    build_rerank_turn1_messages,
+    build_rerank_turn2_messages,
+    build_turn1_messages,
+    build_turn2_messages,
+)
 from detective.zoom_env import crop_native_resolution, parse_zoom_tag, resize_turn1_view, validate_zoom_box
 
 
@@ -11,10 +16,16 @@ def run_two_turn_rollout(
     top5: list[dict] | None,
     generate_fn,
     allow_zoom: bool = True,
+    rerank: bool = False,
 ) -> dict:
     """Run Turn 1 overview + optional native-resolution `<zoom>` Turn 2 rollout."""
     t1_img = resize_turn1_view(image)
-    t1_msgs = build_turn1_messages(top5=top5, allow_zoom=allow_zoom)
+    use_rerank = bool(rerank and top5 is not None)
+    t1_msgs = (
+        build_rerank_turn1_messages(top5=top5, allow_zoom=allow_zoom)
+        if use_rerank
+        else build_turn1_messages(top5=top5, allow_zoom=allow_zoom)
+    )
     t1_reply = str(generate_fn(t1_msgs, [t1_img]))
 
     if allow_zoom:
@@ -24,7 +35,11 @@ def run_two_turn_rollout(
             box_list = [box.x1, box.y1, box.x2, box.y2]
             if zoom_valid:
                 crop_img = crop_native_resolution(image, box)
-                t2_msgs = build_turn2_messages(t1_msgs, t1_reply, box)
+                t2_msgs = (
+                    build_rerank_turn2_messages(t1_msgs, t1_reply, box)
+                    if use_rerank
+                    else build_turn2_messages(t1_msgs, t1_reply, box)
+                )
                 t2_reply = str(generate_fn(t2_msgs, [t1_img, crop_img]))
                 return {
                     "turn1": t1_reply,
@@ -79,18 +94,24 @@ def run_two_turn_rollout_batch(
     top5_list: list[list[dict] | None],
     generate_batch_fn,
     allow_zoom: bool = True,
+    rerank: bool = False,
 ) -> list[dict]:
     """Run batched Turn 1 overview + optional batched native-resolution `<zoom>` Turn 2."""
     if not images:
         return []
     t1_imgs = [resize_turn1_view(img) for img in images]
-    t1_msgs_list = [build_turn1_messages(top5=t5, allow_zoom=allow_zoom) for t5 in top5_list]
+    t1_msgs_list = [
+        build_rerank_turn1_messages(top5=t5, allow_zoom=allow_zoom)
+        if (rerank and t5 is not None)
+        else build_turn1_messages(top5=t5, allow_zoom=allow_zoom)
+        for t5 in top5_list
+    ]
     t1_replies = [str(r) for r in generate_batch_fn(t1_msgs_list, [[im] for im in t1_imgs])]
 
     results: list[dict | None] = [None] * len(images)
     zoom_queue: list[tuple[int, object, Image.Image, list[dict]]] = []
 
-    for idx, (img, t1_img, t1_msgs, t1_reply) in enumerate(zip(images, t1_imgs, t1_msgs_list, t1_replies)):
+    for idx, (img, t1_img, t1_msgs, t1_reply, t5) in enumerate(zip(images, t1_imgs, t1_msgs_list, t1_replies, top5_list)):
         if allow_zoom:
             box, zoom_err = parse_zoom_tag(t1_reply)
             if box is not None:
@@ -98,7 +119,11 @@ def run_two_turn_rollout_batch(
                 box_list = [box.x1, box.y1, box.x2, box.y2]
                 if zoom_valid:
                     crop_img = crop_native_resolution(img, box)
-                    t2_msgs = build_turn2_messages(t1_msgs, t1_reply, box)
+                    t2_msgs = (
+                        build_rerank_turn2_messages(t1_msgs, t1_reply, box)
+                        if (rerank and t5 is not None)
+                        else build_turn2_messages(t1_msgs, t1_reply, box)
+                    )
                     zoom_queue.append((idx, box, crop_img, t2_msgs))
                     continue
                 results[idx] = {

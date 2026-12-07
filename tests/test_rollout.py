@@ -106,3 +106,27 @@ def test_compute_detective_metrics_zoom_flip_rate():
     assert m["zoom_valid_rate"] == 1.0
     assert m["zoom_flip_rate"] == 1.0
     assert m["mean_delta_score_vs_instinct"] == pytest.approx(62.0, abs=0.1)
+
+
+def test_rerank_rollout_uses_pick_prompts():
+    from detective.rollout import run_two_turn_rollout
+
+    img = Image.new("RGB", (1000, 800), color=(20, 40, 60))
+    top5 = [
+        {"country_iso2": "US", "region": "MI", "lat": 42.3, "lon": -83.0, "confidence": 0.6},
+        {"country_iso2": "CA", "region": "ON", "lat": 43.4, "lon": -80.5, "confidence": 0.3},
+    ]
+    calls = []
+
+    def fake_gen(msgs, imgs):
+        calls.append((msgs, len(imgs)))
+        if len(calls) == 1:
+            return "<zoom>[50, 50, 350, 350]</zoom>"
+        return "<clues>Ontario highway shield and bilingual sign.</clues><pick>2</pick>"
+
+    res = run_two_turn_rollout(img, top5, fake_gen, allow_zoom=True, rerank=True)
+    assert res["used_zoom"] is True
+    assert res["zoom_valid"] is True
+    assert "<pick>2</pick>" in res["final_text"]
+    assert "<pick>" in calls[0][0][1]["content"][1]["text"]
+    assert "<pick>" in calls[1][0][3]["content"][1]["text"]
