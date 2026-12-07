@@ -108,3 +108,46 @@ def test_compute_batch_rewards_metrics():
     assert metrics["zoom_valid_rate"] == pytest.approx(0.5)
     assert math.isclose(metrics["median_km"], 0.0, abs_tol=1e-9)
 
+
+def test_parse_pick_tag_and_score_rerank_completion():
+    from detective.rewards import parse_pick_tag, score_rerank_completion
+
+    assert parse_pick_tag("<clues>Signage matches.</clues><pick>2</pick>")[0] == 2
+    assert parse_pick_tag("<pick>6</pick>", max_k=5)[0] is None
+    assert parse_pick_tag("no pick")[0] is None
+
+    top5 = [
+        {"country_iso2": "US", "lat": 42.33, "lon": -83.05, "confidence": 0.55},
+        {"country_iso2": "CA", "lat": 43.47, "lon": -80.54, "confidence": 0.30},
+    ]
+    # Picking #2 when GT is #2 yields positive score delta + r_format + r_zoom_gain
+    r_win = score_rerank_completion(
+        "<clues>Ontario highway shield visible on post.</clues><pick>2</pick>",
+        gt_lat=43.47,
+        gt_lon=-80.54,
+        gt_country="CA",
+        top5=top5,
+        zoom_box=ZoomBox(100, 100, 400, 400),
+        used_zoom=True,
+    )
+    assert r_win.format_valid is True
+    assert r_win.country_match is True
+    assert r_win.r_geo > 0.0
+    assert r_win.r_fine == pytest.approx(0.1)
+    assert r_win.total > 0.5
+
+    # Picking #1 gives 0 score_delta + 0.05 format
+    r_top1 = score_rerank_completion(
+        "<clues>Uncertain street, keeping top candidate.</clues><pick>1</pick>",
+        gt_lat=43.47,
+        gt_lon=-80.54,
+        gt_country="CA",
+        top5=top5,
+    )
+    assert r_top1.r_geo == pytest.approx(0.0)
+    assert r_top1.total == pytest.approx(0.05)
+
+    # Missing pick gives -0.5
+    r_bad = score_rerank_completion("<clues>No pick tag here.</clues>", 43.47, -80.54, "CA", top5=top5)
+    assert r_bad.total == pytest.approx(-0.5)
+

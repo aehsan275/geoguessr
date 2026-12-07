@@ -104,6 +104,15 @@ def test_pack_eval_and_resumable_train_shards(tmp_path, monkeypatch):
     assert train_manifest["shards"]["01"]["status"] == "packed"
     assert train_manifest["written_in_run"] == 1
 
+    # Custom split_name support
+    _make_split_parquet(splits_dir / "detective_oof.parquet", ["tr1"])
+    oof_manifest = pack_train_shards(
+        splits_dir, out_dir, tmp_path / "work", start=0, end=1, keep_zips=True, split_name="detective_oof"
+    )
+    assert oof_manifest["written_in_run"] == 1
+    assert (out_dir / "detective_oof_00.tar").exists()
+    assert (out_dir / "detective_oof_pack_manifest.json").exists()
+
 
 def test_pack_train_parallel_gcs_skip_and_budget_abort(tmp_path, monkeypatch):
     splits_dir = tmp_path / "splits"

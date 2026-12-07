@@ -97,3 +97,33 @@ def resize_turn1_view(image: Image.Image, max_side: int = 560) -> Image.Image:
     new_size = (max(1, round(w * scale)), max(1, round(h * scale)))
     return image.resize(new_size, Image.Resampling.LANCZOS)
 
+
+def find_salient_zoom_box(image: Image.Image) -> ZoomBox:
+    """Return the highest-gradient 300x300 window on a 3x3 grid in [0, 1000] coords."""
+    import numpy as np
+
+    small = resize_turn1_view(image, max_side=256).convert("L")
+    arr = np.asarray(small, dtype=np.float32)
+    h, w = arr.shape
+    if h < 2 or w < 2:
+        return ZoomBox(350, 350, 650, 650)
+
+    grad = np.zeros_like(arr)
+    grad[:, :-1] += np.abs(arr[:, 1:] - arr[:, :-1])
+    grad[:-1, :] += np.abs(arr[1:, :] - arr[:-1, :])
+
+    # 3x3 grid of 300x300 windows in [0, 1000] space (centers at 200, 500, 800)
+    best_score = -1.0
+    best_box = ZoomBox(350, 350, 650, 650)
+    for gy in (50, 350, 650):
+        y1_px = max(0, min(h - 1, int(round(gy * h / 1000.0))))
+        y2_px = max(y1_px + 1, min(h, int(round((gy + 300) * h / 1000.0))))
+        for gx in (50, 350, 650):
+            x1_px = max(0, min(w - 1, int(round(gx * w / 1000.0))))
+            x2_px = max(x1_px + 1, min(w, int(round((gx + 300) * w / 1000.0))))
+            score = float(grad[y1_px:y2_px, x1_px:x2_px].mean())
+            if score > best_score:
+                best_score = score
+                best_box = ZoomBox(gx, gy, gx + 300, gy + 300)
+    return best_box
+

@@ -5,7 +5,7 @@ import time
 
 from common.geo import geoguessr_score, haversine_km
 from data.dataset import iter_tar_samples
-from detective.rewards import parse_final_completion
+from detective.rewards import CLUES_TAG_RE, parse_final_completion, parse_pick_tag
 from detective.rollout import compute_detective_metrics, run_two_turn_rollout_batch
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
 
@@ -58,27 +58,45 @@ def build_gated_record(meta: dict, cand: dict) -> dict:
     }
 
 
-def resolve_prediction(rollout_res: dict, meta: dict, cand: dict | None) -> dict:
+def resolve_prediction(rollout_res: dict, meta: dict, cand: dict | None, rerank: bool = False) -> dict:
     """Parse Detective completion, falling back cleanly to Instinct #1 if unparseable."""
     t_lat, t_lon = float(meta["latitude"]), float(meta["longitude"])
-    parsed = parse_final_completion(rollout_res["final_text"])
-
-    if parsed.has_valid_guess:
-        p_lat = float(parsed.lat)
-        p_lon = float(parsed.lon)
-        p_country = parsed.country_iso2 or parsed.country_raw or "XX"
-        format_valid = bool(parsed.format_valid and rollout_res["zoom_valid"])
-        clues = parsed.clues or ""
-    elif cand is not None:
-        p_lat = float(cand["pred_lat"])
-        p_lon = float(cand["pred_lon"])
-        p_country = str(cand["pred_country_iso2"])
-        format_valid = False
-        clues = ""
+    if rerank and cand is not None and cand.get("top5"):
+        top5 = cand["top5"]
+        pick_k, _ = parse_pick_tag(rollout_res["final_text"], max_k=len(top5))
+        clues_matches = CLUES_TAG_RE.findall(rollout_res["final_text"] or "")
+        clues = clues_matches[-1].strip() if clues_matches else ""
+        if pick_k is not None:
+            chosen = top5[pick_k - 1]
+            p_lat = float(chosen["lat"])
+            p_lon = float(chosen["lon"])
+            p_country = str(chosen.get("country_iso2", "XX"))
+            format_valid = bool(clues_matches and len(clues) >= 15 and rollout_res["zoom_valid"])
+        else:
+            p_lat = float(cand["pred_lat"])
+            p_lon = float(cand["pred_lon"])
+            p_country = str(cand["pred_country_iso2"])
+            format_valid = False
+            clues = ""
     else:
-        p_lat, p_lon, p_country = 0.0, 0.0, "XX"
-        format_valid = False
-        clues = ""
+        parsed = parse_final_completion(rollout_res["final_text"])
+
+        if parsed.has_valid_guess:
+            p_lat = float(parsed.lat)
+            p_lon = float(parsed.lon)
+            p_country = parsed.country_iso2 or parsed.country_raw or "XX"
+            format_valid = bool(parsed.format_valid and rollout_res["zoom_valid"])
+            clues = parsed.clues or ""
+        elif cand is not None:
+            p_lat = float(cand["pred_lat"])
+            p_lon = float(cand["pred_lon"])
+            p_country = str(cand["pred_country_iso2"])
+            format_valid = False
+            clues = ""
+        else:
+            p_lat, p_lon, p_country = 0.0, 0.0, "XX"
+            format_valid = False
+            clues = ""
 
     dist_km = haversine_km(p_lat, p_lon, t_lat, t_lon)
     return {
@@ -223,7 +241,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate Stage 2 Qwen3-VL Detective on packed shards.")
     parser.add_argument("--tar", type=Path, required=True)
     parser.add_argument("--candidates", type=Path, default=None)
-    parser.add_argument("--mode", choices=("base", "hybrid"), default="hybrid")
+    parser.add_argument("--mode", choices=("base", "hybrid", "rerank"), default="hybrid")
     parser.add_argument("--backend", choices=("hf", "vllm"), default="hf")
     parser.add_argument("--model-id", default=DEFAULT_VLM_MODEL)
     parser.add_argument("--adapter", type=Path, default=None)
@@ -252,7 +270,8 @@ def main(argv: list[str] | None = None) -> None:
     if not tar_paths:
         raise FileNotFoundError(f"No .tar shards found at {args.tar}")
 
-    cand_map = load_candidates_map(args.candidates) if args.mode == "hybrid" else {}
+    use_cands = args.mode in ("hybrid", "rerank")
+    cand_map = load_candidates_map(args.candidates) if use_cands else {}
     if args.backend == "vllm":
         llm, processor = load_vllm_engine(args.model_id, adapter_dir=args.adapter)
         gen_batch_fn = make_vllm_batch_generate_fn(
@@ -288,13 +307,19 @@ def main(argv: list[str] | None = None) -> None:
         if not batch:
             return
         imgs = [b[0] for b in batch]
-        top5s = [b[2]["top5"] if (args.mode == "hybrid" and b[2] is not None) else None for b in batch]
-        rollouts = run_two_turn_rollout_batch(imgs, top5s, gen_batch_fn, allow_zoom=(args.mode == "hybrid"))
+        top5s = [b[2]["top5"] if (use_cands and b[2] is not None) else None for b in batch]
+        rollouts = run_two_turn_rollout_batch(
+            imgs,
+            top5s,
+            gen_batch_fn,
+            allow_zoom=use_cands,
+            rerank=(args.mode == "rerank"),
+        )
         if not logged_sample and rollouts:
             snippet = rollouts[0]["final_text"].replace("\n", " ")[:160]
             print(f"[{args.mode}] sample reply: {snippet}", flush=True)
             logged_sample = True
-        new_recs = [resolve_prediction(ro, b[1], b[2]) for ro, b in zip(rollouts, batch)]
+        new_recs = [resolve_prediction(ro, b[1], b[2], rerank=(args.mode == "rerank")) for ro, b in zip(rollouts, batch)]
         batch.clear()
         _emit_records(new_recs)
         elapsed = time.perf_counter() - t0
@@ -306,7 +331,7 @@ def main(argv: list[str] | None = None) -> None:
             if args.max_samples > 0 and i >= args.max_samples:
                 break
             cand = cand_map.get(str(meta["id"]))
-            if args.mode == "hybrid" and should_skip_detective(cand, args.gate_conf):
+            if use_cands and should_skip_detective(cand, args.gate_conf):
                 _emit_records([build_gated_record(meta, cand)])
             else:
                 batch.append((img, meta, cand))

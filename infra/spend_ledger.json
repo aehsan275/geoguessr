@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 83.6035,
+  "total_cad": 96.4934,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -211,6 +211,48 @@
       "elapsed_seconds": 2101.0,
       "cost_cad": 1.8646,
       "timestamp_utc": "2026-12-07T01:08:01Z"
+    },
+    {
+      "label": "phase-2b-oof-prep-32k",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 349.0,
+      "cost_cad": 0.3097,
+      "timestamp_utc": "2026-12-07T01:31:52Z"
+    },
+    {
+      "label": "phase-2b-sft-8b-attempt1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 215.0,
+      "cost_cad": 0.1908,
+      "timestamp_utc": "2026-12-07T03:26:44Z"
+    },
+    {
+      "label": "phase-2b-sft-8b",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 4500.0,
+      "cost_cad": 3.9937,
+      "timestamp_utc": "2026-12-07T03:26:44Z"
+    },
+    {
+      "label": "phase-2b-grpo-8b",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 3400.0,
+      "cost_cad": 3.0175,
+      "timestamp_utc": "2026-12-07T04:30:50Z"
+    },
+    {
+      "label": "phase-2b-grpo-sftref",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 4200.0,
+      "cost_cad": 3.7275,
+      "timestamp_utc": "2026-12-07T05:45:58Z"
+    },
+    {
+      "label": "phase-2b-test5k-8b",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 1860.0,
+      "cost_cad": 1.6507,
+      "timestamp_utc": "2026-12-07T06:18:53Z"
     }
   ]
 }

@@ -202,6 +202,46 @@ def build_splits_from_frames(
     return splits, geocells_df, manifest
 
 
+def build_oof_split_from_frames(
+    raw_train: pd.DataFrame,
+    train_1m: pd.DataFrame,
+    val_200: pd.DataFrame,
+    test_5000: pd.DataFrame,
+    geocells_df: pd.DataFrame,
+    oof_size: int = 400_000,
+    max_per_country: int = 18_000,
+    min_eval_km: float = 1.0,
+    seed: int = 142,
+) -> tuple[pd.DataFrame, dict]:
+    """Build a leakage-filtered out-of-fold split disjoint from train_1m, val_200, and test_5000."""
+    clean_raw = clean_metadata_frame(raw_train)
+    excluded_ids = set(train_1m["id"].astype(str)) | set(val_200["id"].astype(str)) | set(test_5000["id"].astype(str))
+    pool = clean_raw.loc[~clean_raw["id"].isin(excluded_ids)].reset_index(drop=True)
+
+    eval_ref = pd.concat([val_200[["latitude", "longitude"]], test_5000[["latitude", "longitude"]]], ignore_index=True)
+    eval_nn_km = nearest_train_distance_km(
+        eval_ref["latitude"].to_numpy(),
+        eval_ref["longitude"].to_numpy(),
+        pool["latitude"].to_numpy(),
+        pool["longitude"].to_numpy(),
+    )
+    keep_mask = eval_nn_km >= min_eval_km
+    dropped_eval_leak = int((~keep_mask).sum())
+    pool = pool.loc[keep_mask].reset_index(drop=True)
+    kept_nn_km = eval_nn_km[keep_mask]
+
+    pos = stratified_sample_indices(pool, oof_size, alpha=0.7, max_per_country=max_per_country, seed=seed)
+    oof_split = assign_geocells(pool.iloc[pos].reset_index(drop=True), geocells_df)
+    summary = {
+        "rows": int(len(oof_split)),
+        "unique_countries": int(oof_split["country_iso2"].nunique()),
+        "overlap_with_existing": int(len(set(oof_split["id"].astype(str)) & excluded_ids)),
+        "dropped_eval_leakage": dropped_eval_leak,
+        "min_eval_km": round(float(kept_nn_km[pos].min()), 4) if len(pos) else None,
+    }
+    return oof_split, summary
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -216,6 +256,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("data/splits"))
     parser.add_argument("--download-only", action="store_true", help="Only fetch CSVs into raw_dir")
     parser.add_argument("--local-only", action="store_true", help="Read cached CSVs from raw_dir without network calls")
+    parser.add_argument("--oof-size", type=int, default=0, help="Build detective_oof.parquet disjoint from existing splits")
     args = parser.parse_args(argv)
 
     if args.local_only:
@@ -227,6 +268,24 @@ def main(argv: list[str] | None = None) -> None:
         if args.download_only:
             print(f"Cached metadata:\n  train: {train_path}\n  test:  {test_path}")
             return
+
+    if args.oof_size > 0:
+        train_1m = pd.read_parquet(args.output_dir / "train_1m.parquet")
+        val_200 = pd.read_parquet(args.output_dir / "val_200.parquet")
+        test_5000 = pd.read_parquet(args.output_dir / "test_5000.parquet")
+        geocells_df = pd.read_parquet(args.output_dir / "geocells.parquet")
+        oof_df, summary = build_oof_split_from_frames(
+            load_osv5m_csv(train_path),
+            train_1m,
+            val_200,
+            test_5000,
+            geocells_df,
+            oof_size=args.oof_size,
+        )
+        out_path = args.output_dir / "detective_oof.parquet"
+        oof_df.to_parquet(out_path, index=False)
+        print(f"Wrote {out_path}: {summary}")
+        return
 
     splits, geocells_df, manifest = build_splits_from_frames(load_osv5m_csv(train_path), load_osv5m_csv(test_path))
     args.output_dir.mkdir(parents=True, exist_ok=True)
