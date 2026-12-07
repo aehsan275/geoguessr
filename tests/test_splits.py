@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from data.prepare_splits import build_splits_from_frames
+from data.prepare_splits import build_oof_split_from_frames, build_splits_from_frames
 
 
 def _make_synthetic_frames():
@@ -98,4 +98,37 @@ def test_build_splits_stratification_and_leakage_filter():
     assert "te_bad_lat" not in set(test_s["id"])
     assert manifest["dropped_leakage_rows"] == 1
     assert manifest["leakage_km"]["min"] >= 1.0
-    assert {"geocell_id", "dlat", "dlon"}.issubset(train_s.columns)
+
+
+def test_build_oof_split_disjoint_and_leakage_filtered():
+    train_df, test_df = _make_synthetic_frames()
+    splits, geocells, _ = build_splits_from_frames(
+        train_df,
+        test_df,
+        train_size=200,
+        val_size=20,
+        test_size=40,
+        frontier_size=10,
+        total_cells=12,
+        min_cell_size=20,
+        min_sep_km=1.0,
+        seed=42,
+    )
+    oof_df, summary = build_oof_split_from_frames(
+        train_df,
+        splits["train_1m"],
+        splits["val_200"],
+        splits["test_5000"],
+        geocells,
+        oof_size=150,
+        max_per_country=60,
+        min_eval_km=1.0,
+        seed=99,
+    )
+    assert len(oof_df) == 150
+    assert summary["overlap_with_existing"] == 0
+    assert summary["min_eval_km"] >= 1.0
+    assert set(oof_df["id"]).isdisjoint(set(splits["train_1m"]["id"]))
+    assert set(oof_df["id"]).isdisjoint(set(splits["val_200"]["id"]))
+    assert set(oof_df["id"]).isdisjoint(set(splits["test_5000"]["id"]))
+    assert {"geocell_id", "dlat", "dlon"}.issubset(oof_df.columns)
