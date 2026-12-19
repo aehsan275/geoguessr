@@ -24,6 +24,7 @@ def load_active_zoom_checkpoint(
     checkpoint_path: Path,
     device: str = "cpu",
     image_size: int = SIGLIP_IMAGE_SIZE,
+    az_config: ActiveZoomConfig | None = None,
 ):
     """Load either a Stage 1 Instinct checkpoint or an Active-Zoom checkpoint."""
     import torch
@@ -37,7 +38,7 @@ def load_active_zoom_checkpoint(
         az_model.load_state_dict(ckpt["active_zoom_model"])
     else:
         base_model.load_state_dict(ckpt["model"])
-        az_model = build_active_zoom_model(base_model, ActiveZoomConfig())
+        az_model = build_active_zoom_model(base_model, az_config or ActiveZoomConfig())
     az_model.to(device)
     az_model.eval()
     return az_model, ckpt
@@ -88,7 +89,9 @@ def evaluate_active_zoom_on_tar(
     true_lons: list[float] = []
     true_countries: list[str] = []
     policy_zooms: list[bool] = []
+    policy_turn2_zooms: list[bool] = []
     policy_helps: list[bool] = []
+    num_turns = max(1, int(getattr(az_model.az_config, "num_zoom_turns", 1)))
 
     batch_imgs, batch_metas = [], []
 
@@ -118,16 +121,20 @@ def evaluate_active_zoom_on_tar(
             if mode == "overview":
                 continue
             boxes: list[ZoomBox | None] = []
+            aids_1: list[int] = []
             if mode == "random_crop":
                 for _ in batch_imgs:
                     aid = int(rng.integers(1, NUM_ZOOM_ACTIONS))
+                    aids_1.append(aid)
                     boxes.append(ZOOM_ACTION_GRID[aid])
             elif mode == "salient_crop":
                 for im in batch_imgs:
+                    aids_1.append(-1)
                     boxes.append(find_salient_zoom_box(im))
             elif mode == "policy":
                 best_ids = p_logits.argmax(dim=-1).cpu().tolist()
                 for aid in best_ids:
+                    aids_1.append(int(aid))
                     boxes.append(ZOOM_ACTION_GRID[int(aid)])
             else:
                 raise ValueError(f"Unknown eval mode: {mode}")
@@ -135,6 +142,7 @@ def evaluate_active_zoom_on_tar(
             zoom_idx = [i for i, b in enumerate(boxes) if b is not None]
             probs_out = ov_probs.copy()
             offsets_out = ov_offsets.copy()
+            did_t2 = [False] * len(batch_imgs)
             if zoom_idx:
                 crop_arr = np.stack(
                     [_crop_box_to_tensor(batch_imgs[i], boxes[i], image_size=image_size) for i in zoom_idx],
@@ -149,10 +157,54 @@ def evaluate_active_zoom_on_tar(
                 z_mask = torch.ones(len(zoom_idx), dtype=torch.float32, device=device)
                 sub_h_ov = ov_out["h_ov"][zoom_idx]
                 with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                    h_crop = az_model.encode_crop(crop_t)
-                    fused = az_model.fuse_from_features(sub_h_ov, h_crop, box_coords, z_mask)
+                    fused = az_model.step_fuse(sub_h_ov, crop_t, box_coords, z_mask)
                 z_probs = torch.softmax(fused["geocell_logits"].float(), dim=-1).cpu().numpy()
                 z_offsets = fused["offsets"].float().cpu().numpy()
+
+                if num_turns >= 2:
+                    boxes_2: list[ZoomBox | None] = []
+                    if mode == "random_crop":
+                        for orig_i in zoom_idx:
+                            aid2 = int(rng.integers(1, NUM_ZOOM_ACTIONS))
+                            if aid2 == aids_1[orig_i]:
+                                aid2 = (aid2 % (NUM_ZOOM_ACTIONS - 1)) + 1
+                            boxes_2.append(ZOOM_ACTION_GRID[aid2])
+                    elif mode == "salient_crop":
+                        for _ in zoom_idx:
+                            boxes_2.append(ZOOM_ACTION_GRID[74])
+                    else:
+                        with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                            p2_logits = az_model.policy_logits(
+                                ov_out["patch_tokens"][zoom_idx],
+                                fused["geocell_logits"],
+                                prev_actions=[aids_1[i] for i in zoom_idx],
+                            )
+                        best_ids2 = p2_logits.argmax(dim=-1).cpu().tolist()
+                        boxes_2 = [ZOOM_ACTION_GRID[int(aid)] for aid in best_ids2]
+
+                    t2_local = [k for k, b in enumerate(boxes_2) if b is not None]
+                    if t2_local:
+                        crop2_arr = np.stack(
+                            [_crop_box_to_tensor(batch_imgs[zoom_idx[k]], boxes_2[k], image_size=image_size) for k in t2_local],
+                            axis=0,
+                        )
+                        crop2_t = torch.from_numpy(crop2_arr).to(device)
+                        coords2_t = torch.tensor(
+                            [[boxes_2[k].x1 / 1000.0, boxes_2[k].y1 / 1000.0, boxes_2[k].x2 / 1000.0, boxes_2[k].y2 / 1000.0] for k in t2_local],
+                            dtype=torch.float32,
+                            device=device,
+                        )
+                        mask2_t = torch.ones(len(t2_local), dtype=torch.float32, device=device)
+                        with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                            fused2 = az_model.step_fuse(fused["h_fused"][t2_local], crop2_t, coords2_t, mask2_t)
+                        z2_probs = torch.softmax(fused2["geocell_logits"].float(), dim=-1).cpu().numpy()
+                        z2_offsets = fused2["offsets"].float().cpu().numpy()
+                        for idx2, local_k in enumerate(t2_local):
+                            orig_i = zoom_idx[local_k]
+                            did_t2[orig_i] = True
+                            z_probs[local_k] = z2_probs[idx2]
+                            z_offsets[local_k] = z2_offsets[idx2]
+
                 for local_k, orig_i in enumerate(zoom_idx):
                     probs_out[orig_i] = z_probs[local_k]
                     offsets_out[orig_i] = z_offsets[local_k]
@@ -161,9 +213,10 @@ def evaluate_active_zoom_on_tar(
             mode_preds[mode].extend(m_preds)
             mode_scores[mode].extend(m_sc)
             if mode == "policy":
-                for b, s_new, s_base in zip(boxes, m_sc, ov_sc):
+                for b, t2_flag, s_new, s_base in zip(boxes, did_t2, m_sc, ov_sc):
                     did_zoom = b is not None
                     policy_zooms.append(did_zoom)
+                    policy_turn2_zooms.append(t2_flag)
                     if did_zoom:
                         policy_helps.append(s_new > s_base)
 
@@ -190,6 +243,7 @@ def evaluate_active_zoom_on_tar(
 
     if "policy" in modes:
         report["policy_zoom_rate"] = round(sum(policy_zooms) / max(1, len(policy_zooms)), 4)
+        report["policy_turn2_zoom_rate"] = round(sum(policy_turn2_zooms) / max(1, len(policy_turn2_zooms)), 4)
         report["policy_zoom_help_rate"] = round(sum(policy_helps) / max(1, len(policy_helps)), 4) if policy_helps else 0.0
         if "overview" in modes:
             report["delta_policy_vs_overview"] = round(
