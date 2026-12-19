@@ -10,6 +10,7 @@ COMMANDS = {
     "eval-instinct": "instinct.infer_candidates",
     "train-active-zoom": "instinct.train_active_zoom",
     "eval-active-zoom": "instinct.eval_active_zoom",
+    "knn": "instinct.knn_retrieval",
     "select-detective": "detective.select_samples",
     "eval-detective": "detective.eval_detective",
     "train-sft": "detective.train_sft",
