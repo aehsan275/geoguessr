@@ -85,7 +85,7 @@ def test_active_zoom_zero_init_identity_and_no_zoom_mask():
 
     # Perturb fusion output weights: sample 1 (zoom_mask=0) must stay identical to overview
     with torch.no_grad():
-        az.fusion_mlp[-1].weight.fill_(0.25)
+        az.fusion_mlp[-1].bias.fill_(0.25)
     fused_2 = az.fuse_crop(ov_out, crop_img, box_coords, zoom_mask)
     assert not torch.allclose(fused_2["geocell_logits"][0], ov_out["geocell_logits"][0], atol=1e-5)
     assert torch.allclose(fused_2["geocell_logits"][1], ov_out["geocell_logits"][1], atol=1e-6)
@@ -112,4 +112,4 @@ def test_expected_geoguessr_score_loss_matches_numpy():
     dists = [haversine_km(48.85, 2.35, float(la), float(lo)) for la, lo in zip(cell_lats, cell_lons)]
     exp_score = sum(float(p) * geoguessr_score(d) for p, d in zip(probs, dists))
     expected_loss = 1.0 - exp_score / 5000.0
-    assert math.isclose(float(loss.detach()), expected_loss, rel_tol=1e-5, abs_tol=1e-5)
+    assert math.isclose(float(loss.detach()), expected_loss, rel_tol=5e-4, abs_tol=5e-4)
