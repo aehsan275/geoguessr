@@ -94,6 +94,61 @@ def build_haversine_soft_targets(
     return neighbor_ids, neighbor_probs
 
 
+class GeocellAssigner:
+    """Fast country-scoped nearest-geocell assigner matching `assign_geocells`."""
+
+    def __init__(self, table: GeocellTable) -> None:
+        from scipy.spatial import cKDTree
+
+        self.table = table
+        all_xyz = np.column_stack(latlon_to_xyz(table.centroid_lats, table.centroid_lons)).astype(np.float64)
+        self._global_tree = cKDTree(all_xyz)
+        self._all_ids = table.geocell_ids.astype(np.int64)
+        self._country_trees: dict[str, tuple[cKDTree, np.ndarray]] = {}
+        by_country: dict[str, list[int]] = {}
+        for idx, c in enumerate(table.country_iso2):
+            by_country.setdefault(c, []).append(idx)
+        for c, idxs in by_country.items():
+            idx_arr = np.asarray(idxs, dtype=np.int64)
+            self._country_trees[c] = (cKDTree(all_xyz[idx_arr]), self._all_ids[idx_arr])
+
+    def assign_batch(
+        self,
+        lats: np.ndarray,
+        lons: np.ndarray,
+        countries: list[str] | np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Assign `(geocell_ids, dlat, dlon)` for a batch of coordinates."""
+        lats_f = np.asarray(lats, dtype=np.float64)
+        lons_f = np.asarray(lons, dtype=np.float64)
+        n = len(lats_f)
+        if n == 0:
+            return (
+                np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=np.float32),
+                np.empty(0, dtype=np.float32),
+            )
+        pts_xyz = np.column_stack(latlon_to_xyz(lats_f, lons_f))
+        assigned = np.empty(n, dtype=np.int64)
+
+        by_c: dict[str, list[int]] = {}
+        for i, c in enumerate(countries):
+            by_c.setdefault(str(c), []).append(i)
+        for c, pos_list in by_c.items():
+            pos = np.asarray(pos_list, dtype=np.int64)
+            tree, ids = self._country_trees.get(c, (self._global_tree, self._all_ids))
+            _, nn = tree.query(pts_xyz[pos])
+            assigned[pos] = ids[nn]
+
+        c_lats = self.table.centroid_lats[assigned]
+        c_lons = self.table.centroid_lons[assigned]
+        dlat = np.clip(lats_f - c_lats, -OFFSET_DLAT_CLIP, OFFSET_DLAT_CLIP).astype(np.float32)
+        dlon = np.clip(((lons_f - c_lons + 180.0) % 360.0) - 180.0, -OFFSET_DLON_CLIP, OFFSET_DLON_CLIP).astype(
+            np.float32
+        )
+        return assigned, dlat, dlon
+
+
 def decode_predictions(
     probs: np.ndarray,
     offsets: np.ndarray,
