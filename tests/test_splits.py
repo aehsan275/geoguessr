@@ -1,7 +1,11 @@
 import numpy as np
 import pandas as pd
 
-from data.prepare_splits import build_oof_split_from_frames, build_splits_from_frames
+from data.prepare_splits import (
+    build_oof_split_from_frames,
+    build_phase2d_splits_from_frames,
+    build_splits_from_frames,
+)
 
 
 def _make_synthetic_frames():
@@ -132,3 +136,51 @@ def test_build_oof_split_disjoint_and_leakage_filtered():
     assert set(oof_df["id"]).isdisjoint(set(splits["val_200"]["id"]))
     assert set(oof_df["id"]).isdisjoint(set(splits["test_5000"]["id"]))
     assert {"geocell_id", "dlat", "dlon"}.issubset(oof_df.columns)
+
+
+def test_build_phase2d_splits_disjoint_and_12k_cells():
+    train_df, test_df = _make_synthetic_frames()
+    splits, geocells, _ = build_splits_from_frames(
+        train_df,
+        test_df,
+        train_size=200,
+        val_size=20,
+        test_size=40,
+        frontier_size=10,
+        total_cells=12,
+        min_cell_size=20,
+        min_sep_km=1.0,
+        seed=42,
+    )
+    oof_df, _ = build_oof_split_from_frames(
+        train_df,
+        splits["train_1m"],
+        splits["val_200"],
+        splits["test_5000"],
+        geocells,
+        oof_size=100,
+        max_per_country=40,
+        min_eval_km=1.0,
+        seed=99,
+    )
+    extra_df, cells_24, manifest = build_phase2d_splits_from_frames(
+        train_df,
+        splits["train_1m"],
+        oof_df,
+        splits["val_200"],
+        splits["test_5000"],
+        extra_train_size=120,
+        total_cells=24,
+        min_cell_size=10,
+        min_eval_km=1.0,
+        seed=242,
+    )
+    assert len(extra_df) == 120
+    assert len(cells_24) == 24
+    assert manifest["overlap"] == 0
+    assert manifest["min_eval_km"] >= 1.0
+    assert set(extra_df["id"]).isdisjoint(set(splits["train_1m"]["id"]))
+    assert set(extra_df["id"]).isdisjoint(set(oof_df["id"]))
+    assert set(extra_df["id"]).isdisjoint(set(splits["val_200"]["id"]))
+    assert set(extra_df["id"]).isdisjoint(set(splits["test_5000"]["id"]))
+    assert extra_df["geocell_id"].max() < 24

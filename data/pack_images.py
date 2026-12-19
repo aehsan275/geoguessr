@@ -266,9 +266,152 @@ def pack_train_shards(
     return _write_manifest(aborted=False)
 
 
+def pack_dual_train_shards(
+    splits_dir: Path,
+    out_dir: Path,
+    work_dir: Path,
+    start: int = 0,
+    end: int = TRAIN_SHARD_COUNT,
+    keep_zips: bool = False,
+    workers: int = 1,
+    split_name: str = "train_extra_1m5",
+    gcs_out: str | None = None,
+    extra_split_name: str = "detective_oof",
+    extra_gcs_out: str | None = None,
+    oof_start: int = 8,
+    oof_end: int = 28,
+    delete_local_after_upload: bool = True,
+    watchdog: BudgetWatchdog | None = None,
+) -> dict:
+    """Download each OSV-5M train zip once and pack both primary and secondary splits simultaneously."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    primary_lookup = load_split_lookup(splits_dir / f"{split_name}.parquet")
+    extra_lookup = load_split_lookup(splits_dir / f"{extra_split_name}.parquet")
+    remote_primary = _list_remote_shards(gcs_out) if gcs_out else set()
+    remote_extra = _list_remote_shards(extra_gcs_out) if extra_gcs_out else set()
+
+    shards: dict[str, dict] = {}
+    written_primary = 0
+    written_extra = 0
+    corrupt_total = 0
+    abort_event = threading.Event()
+
+    def _process_one(idx: int) -> tuple[str, dict, int, int, int]:
+        key = f"{idx:02d}"
+        if abort_event.is_set():
+            raise BudgetExceededError("Aborted due to prior worker budget stop")
+        if watchdog is not None:
+            try:
+                watchdog.check_or_abort()
+            except BudgetExceededError:
+                abort_event.set()
+                raise
+
+        p_tar_name = f"{split_name}_{key}.tar"
+        p_out_tar = out_dir / p_tar_name
+        need_primary = not (
+            (gcs_out and p_tar_name in remote_primary)
+            or (not gcs_out and p_out_tar.exists() and p_out_tar.stat().st_size > 0)
+        )
+
+        e_tar_name = f"{extra_split_name}_{key}.tar"
+        e_out_tar = out_dir / e_tar_name
+        in_extra_range = oof_start <= idx < oof_end
+        need_extra = in_extra_range and not (
+            (extra_gcs_out and e_tar_name in remote_extra)
+            or (not extra_gcs_out and e_out_tar.exists() and e_out_tar.stat().st_size > 0)
+        )
+
+        if not need_primary and not need_extra:
+            return key, {"status": "skipped_existing", "in_extra_range": in_extra_range}, 0, 0, 0
+
+        zp = download_osv5m_zip("train", idx, work_dir)
+        targets: dict[str, tuple[dict[str, dict], tarfile.TarFile, set[str]]] = {}
+        open_tars: list[tuple[str, tarfile.TarFile, Path, Path, str | None]] = []
+        try:
+            if need_primary:
+                p_part = p_out_tar.with_name(f"{p_out_tar.name}.part")
+                p_tf = tarfile.open(p_part, "w")
+                targets["primary"] = (primary_lookup, p_tf, set())
+                open_tars.append(("primary", p_tf, p_part, p_out_tar, gcs_out))
+            if need_extra:
+                e_part = e_out_tar.with_name(f"{e_out_tar.name}.part")
+                e_tf = tarfile.open(e_part, "w")
+                targets["extra"] = (extra_lookup, e_tf, set())
+                open_tars.append(("extra", e_tf, e_part, e_out_tar, extra_gcs_out))
+
+            counts, corrupt = _route_zip_entries(zp, targets)
+        finally:
+            for _, tf_handle, _, _, _ in open_tars:
+                tf_handle.close()
+            if not keep_zips and zp.exists():
+                zp.unlink()
+
+        for _, _, part_path, final_path, target_gcs in open_tars:
+            part_path.replace(final_path)
+            if target_gcs:
+                _upload_to_gcs(final_path, target_gcs)
+                if delete_local_after_upload and final_path.exists():
+                    final_path.unlink()
+
+        wp = counts.get("primary", 0)
+        we = counts.get("extra", 0)
+        info = {
+            "status": "packed",
+            "primary_written": wp,
+            "extra_written": we,
+            "skipped_corrupt": corrupt,
+        }
+        return key, info, wp, we, corrupt
+
+    def _write_manifest(aborted: bool = False) -> dict:
+        ordered_shards = {k: shards[k] for k in sorted(shards)}
+        manifest = {
+            "split_name": split_name,
+            "extra_split_name": extra_split_name,
+            "written_primary": written_primary,
+            "written_extra": written_extra,
+            "skipped_corrupt": corrupt_total,
+            "aborted_for_budget": aborted,
+            "shards": ordered_shards,
+        }
+        (out_dir / f"{split_name}_dual_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
+
+    try:
+        if workers <= 1:
+            for idx in range(start, end):
+                key, info, wp, we, c = _process_one(idx)
+                shards[key] = info
+                written_primary += wp
+                written_extra += we
+                corrupt_total += c
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(_process_one, idx): idx for idx in range(start, end)}
+                for fut in as_completed(futures):
+                    try:
+                        key, info, wp, we, c = fut.result()
+                    except BudgetExceededError:
+                        abort_event.set()
+                        for pending in futures:
+                            pending.cancel()
+                        raise
+                    shards[key] = info
+                    written_primary += wp
+                    written_extra += we
+                    corrupt_total += c
+    except BudgetExceededError:
+        _write_manifest(aborted=True)
+        raise
+
+    return _write_manifest(aborted=False)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Pack OSV-5M split images into native-resolution WebDataset tars.")
-    parser.add_argument("--mode", choices=("eval", "train", "all"), default="eval")
+    parser.add_argument("--mode", choices=("eval", "train", "dual", "all"), default="eval")
     parser.add_argument("--splits-dir", type=Path, default=Path("data/splits"))
     parser.add_argument("--out-dir", type=Path, default=Path("data/shards"))
     parser.add_argument("--work-dir", type=Path, default=Path("data/raw/zips"))
@@ -279,6 +422,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--gcs-out", default=None)
     parser.add_argument("--keep-local", action="store_true")
     parser.add_argument("--split-name", default="train_1m")
+    parser.add_argument("--extra-split-name", default="detective_oof")
+    parser.add_argument("--extra-gcs-out", default=None)
+    parser.add_argument("--oof-start", type=int, default=8)
+    parser.add_argument("--oof-end", type=int, default=28)
     parser.add_argument("--prior-spend-cad", type=float, default=0.0)
     parser.add_argument("--run-cap-cad", type=float, default=None)
     parser.add_argument("--hard-cap-cad", type=float, default=HARD_CAP_CAD)
@@ -313,6 +460,35 @@ def main(argv: list[str] | None = None) -> None:
             print(f"ABORTED PACKING: {exc}")
             raise SystemExit(42)
         print(f"Train shards packed: written_in_run={res['written_in_run']}")
+    if args.mode == "dual":
+        watchdog = BudgetWatchdog(
+            hourly_usd=args.hourly_usd,
+            prior_spend_cad=args.prior_spend_cad,
+            hard_cap_cad=args.hard_cap_cad,
+            run_cap_cad=args.run_cap_cad,
+        )
+        try:
+            res = pack_dual_train_shards(
+                args.splits_dir,
+                args.out_dir,
+                args.work_dir,
+                start=args.start,
+                end=args.end,
+                keep_zips=args.keep_zips,
+                workers=args.workers,
+                split_name=args.split_name,
+                gcs_out=args.gcs_out,
+                extra_split_name=args.extra_split_name,
+                extra_gcs_out=args.extra_gcs_out,
+                oof_start=args.oof_start,
+                oof_end=args.oof_end,
+                delete_local_after_upload=not args.keep_local,
+                watchdog=watchdog,
+            )
+        except BudgetExceededError as exc:
+            print(f"ABORTED DUAL PACKING: {exc}")
+            raise SystemExit(42)
+        print(f"Dual shards packed: primary={res['written_primary']} extra={res['written_extra']}")
 
 
 if __name__ == "__main__":
