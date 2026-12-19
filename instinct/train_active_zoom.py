@@ -150,13 +150,24 @@ def _configure_trainable_params(az_model, stage: str, lr: float, unfreeze_top_bl
     elif stage == "fusion-sft":
         for p in az_model.fusion_mlp.parameters():
             p.requires_grad = True
-        for head_attr in ("head_norm", "geocell_head", "country_head", "offset_head"):
-            for p in getattr(az_model.instinct, head_attr).parameters():
-                p.requires_grad = True
+        params = [p for p in az_model.parameters() if p.requires_grad]
+        return torch.optim.AdamW(params, lr=lr, weight_decay=1e-2)
     elif stage == "grpo":
-        for mod in (az_model.policy_proj, az_model.policy_spatial_head, az_model.no_zoom_head, az_model.fusion_mlp):
+        policy_params = []
+        for mod in (az_model.policy_proj, az_model.policy_spatial_head, az_model.no_zoom_head):
             for p in mod.parameters():
                 p.requires_grad = True
+                policy_params.append(p)
+        fusion_params = []
+        for p in az_model.fusion_mlp.parameters():
+            p.requires_grad = True
+            fusion_params.append(p)
+        return torch.optim.AdamW(
+            [
+                {"params": policy_params, "lr": lr, "weight_decay": 1e-4},
+                {"params": fusion_params, "lr": lr * 0.1, "weight_decay": 1e-2},
+            ]
+        )
     else:
         raise ValueError(f"Unknown stage: {stage}")
 
@@ -180,8 +191,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--grad-accum", type=int, default=2)
     parser.add_argument("--group-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--zoom-cost", type=float, default=0.01)
-    parser.add_argument("--entropy-coef", type=float, default=0.015)
+    parser.add_argument("--zoom-cost", type=float, default=0.0)
+    parser.add_argument("--entropy-coef", type=float, default=0.03)
     parser.add_argument("--clip-eps", type=float, default=0.2)
     parser.add_argument("--eval-every", type=int, default=400)
     parser.add_argument("--val-max-samples", type=int, default=0)
@@ -221,6 +232,7 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
     az_model, ckpt_base = load_active_zoom_checkpoint(args.checkpoint, device=device, image_size=args.image_size)
     optimizer = _configure_trainable_params(az_model, args.stage, lr=args.lr)
+    base_lrs = [float(pg["lr"]) for pg in optimizer.param_groups]
     tar_paths = _resolve_tar_paths(args.shards_dir, args.shard_glob)
     val_paths = _resolve_tar_paths(args.val_tar) if args.val_tar is not None else None
 
@@ -267,9 +279,12 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                     continue
 
                 gt_lats, gt_lons, targets_t, country_t, offset_t = _assign_batch_targets(batch_metas, table, device)
-                ov_arr = np.stack([transform_image(im, train=True, size=args.image_size, rng=rng) for im in batch_imgs], axis=0)
+                use_train_aug = args.stage == "metric-sft"
+                ov_arr = np.stack([transform_image(im, train=use_train_aug, size=args.image_size, rng=rng) for im in batch_imgs], axis=0)
                 ov_t = torch.from_numpy(ov_arr).to(device)
                 az_model.train()
+                if not use_train_aug:
+                    az_model.instinct.eval()
 
                 if args.stage == "metric-sft":
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
@@ -402,8 +417,8 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                 if step % max(1, args.grad_accum) == 0:
                     torch.nn.utils.clip_grad_norm_(az_model.parameters(), 1.0)
                     mult = cosine_lr_multiplier(step, total_steps_est, warmup_steps, min_lr_ratio=0.1)
-                    for pg in optimizer.param_groups:
-                        pg["lr"] = args.lr * mult
+                    for pg, base_lr in zip(optimizer.param_groups, base_lrs):
+                        pg["lr"] = base_lr * mult
                     optimizer.step()
                     optimizer.zero_grad(set_to_none=True)
 

@@ -8,16 +8,16 @@ NUM_ZOOM_ACTIONS = 99
 
 
 def build_zoom_action_grid() -> list[ZoomBox | None]:
-    """Return 99 deterministic actions: 0=NO_ZOOM, 1..49=7x7 250x250, 50..98=7x7 400x400."""
+    """Return 99 deterministic actions: 0=NO_ZOOM, 1..49=7x7 350x350, 50..98=7x7 550x550."""
     actions: list[ZoomBox | None] = [None]
-    tight_centers = (125, 250, 375, 500, 625, 750, 875)
+    tight_centers = (175, 283, 392, 500, 608, 717, 825)
     for cy in tight_centers:
         for cx in tight_centers:
-            actions.append(ZoomBox(cx - 125, cy - 125, cx + 125, cy + 125))
-    med_centers = (200, 300, 400, 500, 600, 700, 800)
+            actions.append(ZoomBox(cx - 175, cy - 175, cx + 175, cy + 175))
+    med_centers = (275, 350, 425, 500, 575, 650, 725)
     for cy in med_centers:
         for cx in med_centers:
-            actions.append(ZoomBox(cx - 200, cy - 200, cx + 200, cy + 200))
+            actions.append(ZoomBox(cx - 275, cy - 275, cx + 275, cy + 275))
     return actions
 
 
