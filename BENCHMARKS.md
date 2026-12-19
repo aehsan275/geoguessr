@@ -65,5 +65,5 @@ Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, 
 
 ## Cloud Spend Summary (Phases 0–2C)
 
-- **Live GCP Billing Credits Used:** `CA$101.17` (`CA$326.05` remaining of `CA$427.22` Welcome Credit; Dec 1–19 gross `CA$101.48`, `CA$0.00` out-of-pocket).
+- **Live GCP Billing Credits Used:** `CA$109.29` (`CA$317.93` remaining of `CA$427.22` Welcome Credit; Dec 1–19, `CA$0.00` out-of-pocket).
 - **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$109.2900` against the `CA$400.00` hard cap.
