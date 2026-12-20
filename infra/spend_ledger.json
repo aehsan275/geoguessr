@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 127.0883,
+  "total_cad": 146.2583,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -302,6 +302,13 @@
       "elapsed_seconds": 4920.0,
       "cost_cad": 4.3665,
       "timestamp_utc": "2026-12-19T20:52:59Z"
+    },
+    {
+      "label": "phase-2d-instinct-2m5-chunk3",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 21600.0,
+      "cost_cad": 19.17,
+      "timestamp_utc": "2026-12-20T11:12:41Z"
     }
   ]
 }
