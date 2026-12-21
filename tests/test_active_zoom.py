@@ -113,3 +113,36 @@ def test_expected_geoguessr_score_loss_matches_numpy():
     exp_score = sum(float(p) * geoguessr_score(d) for p, d in zip(probs, dists))
     expected_loss = 1.0 - exp_score / 5000.0
     assert math.isclose(float(loss.detach()), expected_loss, rel_tol=5e-4, abs_tol=5e-4)
+
+
+def test_crop_lora_overview_bitwise_locked_and_turn2_masking():
+    from instinct.model import InstinctConfig, build_instinct_model
+
+    cfg = InstinctConfig(backbone_name="vit_tiny_patch16_224", num_geocells=8, num_countries=4, grad_checkpointing=False)
+    base = build_instinct_model(cfg, pretrained=False)
+    az = build_active_zoom_model(
+        base,
+        ActiveZoomConfig(policy_dim=16, fusion_hidden_dim=32, dropout=0.0, crop_lora_rank=4, crop_lora_blocks=2, num_zoom_turns=2),
+    )
+    az.eval()
+    assert len(az.crop_lora_parameters()) == 8  # 2 blocks * (qkv + proj) * (A + B)
+
+    ov_img = torch.randn(2, 3, 224, 224)
+    crop_img = torch.randn(2, 3, 224, 224)
+    ov_before = az.encode_overview(ov_img)
+    crop_before = az.encode_crop(crop_img)
+
+    # Mutate CropLoRA weights: overview must remain bitwise identical, crop must change
+    torch.manual_seed(123)
+    with torch.no_grad():
+        for p in az.crop_lora_parameters():
+            p.copy_(torch.randn_like(p) * 0.1)
+    ov_after = az.encode_overview(ov_img)
+    crop_after = az.encode_crop(crop_img)
+    assert torch.equal(ov_before["h_ov"], ov_after["h_ov"])
+    assert torch.equal(ov_before["geocell_logits"], ov_after["geocell_logits"])
+    assert not torch.allclose(crop_before, crop_after, atol=1e-5)
+
+    p2 = az.policy_logits(ov_after["patch_tokens"], ov_after["geocell_logits"], prev_actions=[7, 0])
+    assert p2[0, 7].item() < -1e8
+    assert p2[1, 7].item() > -1e8

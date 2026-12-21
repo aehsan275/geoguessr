@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from infra.budget import BudgetExceededError, BudgetWatchdog
-from instinct.train_instinct import append_jsonl, cosine_lr_multiplier, estimate_total_steps, parse_args
+from instinct.model import InstinctConfig, build_instinct_model
+from instinct.train_instinct import (
+    append_jsonl,
+    cosine_lr_multiplier,
+    estimate_total_steps,
+    load_backbone_warmstart,
+    parse_args,
+)
 
 
 def test_cosine_lr_multiplier_warmup_peak_decay_floor():
@@ -42,3 +49,50 @@ def test_append_jsonl_and_watchdog_abort_callback(tmp_path):
     with pytest.raises(BudgetExceededError):
         wd.check_or_abort(on_abort=lambda: saved.append(Path("abort_ckpt.pt")))
     assert saved == [Path("abort_ckpt.pt")]
+
+
+def test_parse_phase2d_flags_and_backbone_warmstart(tmp_path, monkeypatch):
+    import torch
+    import torch.nn as nn
+
+    class _DummyBackbone(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.num_features = 8
+            self.proj = nn.Linear(4, 8)
+
+        def forward(self, x):
+            return self.proj(x)
+
+    monkeypatch.setattr("timm.create_model", lambda *a, **kw: _DummyBackbone())
+
+    src_model = build_instinct_model(InstinctConfig(num_geocells=10, num_countries=3), pretrained=False)
+    ckpt_path = tmp_path / "src.pt"
+    torch.save({"config": src_model.config.to_dict(), "model": src_model.state_dict()}, ckpt_path)
+
+    dst_model = build_instinct_model(InstinctConfig(num_geocells=24, num_countries=3), pretrained=False)
+    loaded = load_backbone_warmstart(dst_model, ckpt_path)
+    assert loaded > 0
+    assert torch.equal(dst_model.backbone.proj.weight, src_model.backbone.proj.weight)
+    assert dst_model.geocell_head.weight.shape[0] == 24
+
+    args = parse_args(
+        [
+            "--shards-dir",
+            str(tmp_path / "s1"),
+            "--extra-shards-dir",
+            str(tmp_path / "s2"),
+            "--reassign-geocells",
+            "--geo-loss-weight",
+            "0.5",
+            "--max-wall-minutes",
+            "210",
+            "--init-backbone-from",
+            str(ckpt_path),
+        ]
+    )
+    assert args.extra_shards_dir == [tmp_path / "s2"]
+    assert args.reassign_geocells is True
+    assert args.geo_loss_weight == 0.5
+    assert args.max_wall_minutes == 210
+    assert args.init_backbone_from == ckpt_path

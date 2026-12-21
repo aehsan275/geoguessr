@@ -22,8 +22,10 @@
 | Phase 2C: Active-Zoom `random_crop` (2-crop baseline) | 4,294.37 | 21,471.85 | 84.56% | 84.39 km | — | 100.0% | — |
 | Phase 2C: Active-Zoom `salient_crop` (2-crop baseline) | 4,294.27 | 21,471.37 | 84.52% | 84.97 km | — | 100.0% | — |
 | **Phase 2C: Active-Zoom `GRPO policy` (`~422M`, RL)** | **4,295.01** | **21,475.07** | **84.64%** | 85.18 km | — | 100.0% | **50.16%** |
+| **Phase 2D: Instinct `2.5M / 12k cells` (`~415M`)** | **4,394.92** | **21,974.61** | **86.10%** | **56.32 km** | — | — | — |
 
-Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, `52.51 km` top-5 minimum median error, `20.26%` @ 25 km, `68.98%` @ 200 km, `86.40%` @ 750 km.
+Stage 1 Instinct `1M` top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, `52.51 km` top-5 minimum median error, `20.26%` @ 25 km, `68.98%` @ 200 km, `86.40%` @ 750 km.
+Phase 2D Instinct `2.5M / 12k` top-5 metrics on `test_5000`: **`90.92%`** top-5 country accuracy, **`32.92 km`** top-5 minimum median error, **`29.18%`** @ 25 km, **`74.74%`** @ 200 km, **`88.18%`** @ 750 km (`590.34 km` mean).
 
 ## `val_200` Progression (200 Images)
 
@@ -52,6 +54,9 @@ Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, 
 | Active-Zoom `random_crop` | 4,799.81 | 23,999.07 | 94.45% | 146.63 km |
 | Active-Zoom `salient_crop` | 4,801.45 | 24,007.27 | 94.50% | 144.66 km |
 | **Active-Zoom `GRPO policy` (`~422M`, RL)** | **4,802.41** | **24,012.03** | **94.55%** | **140.14 km** |
+| **Phase 2D Instinct `2.5M / 12k cells` (`39,062` steps)** | **4,875.41** | **24,377.04** | **96.48%** | **99.66 km** |
+
+*(Phase 2D `val_4000` also hit `11.46 km` median error, `72.80%` @ 25 km, `95.50%` @ 200 km, `97.95%` top-5 country, `7.76 km` top-5 min median.)*
 
 **Live 5-Round Google Street View (`openguessr.com`, `Singleplayer · World · NMPZ`):**
 - **Stage 1 Instinct (`~415M`):** `16,055 / 25,000` (`4/5` countries, median `368.8 km`; `FR` 303.2 km, `US` 368.8 km, `RU` 1,261.8 km, `ZA→AU` 10,747.1 km, `ES` 33.9 km).
@@ -63,7 +68,7 @@ Stage 1 Instinct top-5 metrics on `test_5000`: `90.62%` top-5 country accuracy, 
 2. **Stage 1 Instinct remains the strongest primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) edges out even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`, `-1.02` pts/round) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot reliably outperform a 1M-image fine-tuned `SigLIP-SO400M` (`84.56%`).
 3. **Phase 3 architecture decision:** Use Stage 1 Instinct (`21,462.02 / 25,000`) as the primary coordinate predictor and the Zoom-GRPO Detective as the optional visual-clue & `<zoom>` reasoning sidecar.
 
-## Cloud Spend Summary (Phases 0–2C)
+## Cloud Spend Summary (Phases 0–2D Stage 1)
 
-- **Live GCP Billing Credits Used:** `CA$101.17` (`CA$326.05` remaining of `CA$427.22` Welcome Credit; Dec 1–19 gross `CA$101.48`, `CA$0.00` out-of-pocket).
-- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$109.2900` against the `CA$400.00` hard cap.
+- **Live GCP Billing Credits Used (2026-12-21 04:49 EST):** `CA$200.80` (`CA$226.42` remaining of `CA$427.22` Welcome Credit, `53%` left, `CA$0.00` out-of-pocket).
+- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$213.35` against the `CA$400.00` hard cap.

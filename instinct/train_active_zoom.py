@@ -14,6 +14,7 @@ from infra.gcs import upload_file
 from instinct.active_zoom import (
     NUM_ZOOM_ACTIONS,
     ZOOM_ACTION_GRID,
+    ActiveZoomConfig,
     action_to_box_coords,
     expected_geoguessr_score_loss,
 )
@@ -148,10 +149,17 @@ def _configure_trainable_params(az_model, stage: str, lr: float, unfreeze_top_bl
                 for p in mod.parameters():
                     p.requires_grad = True
     elif stage == "fusion-sft":
+        fusion_params = []
         for p in az_model.fusion_mlp.parameters():
             p.requires_grad = True
-        params = [p for p in az_model.parameters() if p.requires_grad]
-        return torch.optim.AdamW(params, lr=lr, weight_decay=1e-2)
+            fusion_params.append(p)
+        lora_params = az_model.crop_lora_parameters()
+        for p in lora_params:
+            p.requires_grad = True
+        groups = [{"params": fusion_params, "lr": lr, "weight_decay": 1e-2}]
+        if lora_params:
+            groups.append({"params": lora_params, "lr": lr * 0.5, "weight_decay": 1e-4})
+        return torch.optim.AdamW(groups)
     elif stage == "grpo":
         policy_params = []
         for mod in (az_model.policy_proj, az_model.policy_spatial_head, az_model.no_zoom_head):
@@ -162,12 +170,11 @@ def _configure_trainable_params(az_model, stage: str, lr: float, unfreeze_top_bl
         for p in az_model.fusion_mlp.parameters():
             p.requires_grad = True
             fusion_params.append(p)
-        return torch.optim.AdamW(
-            [
-                {"params": policy_params, "lr": lr, "weight_decay": 1e-4},
-                {"params": fusion_params, "lr": lr * 0.1, "weight_decay": 1e-2},
-            ]
-        )
+        groups = [
+            {"params": policy_params, "lr": lr, "weight_decay": 1e-4},
+            {"params": fusion_params, "lr": lr * 0.1, "weight_decay": 1e-2},
+        ]
+        return torch.optim.AdamW(groups)
     else:
         raise ValueError(f"Unknown stage: {stage}")
 
@@ -187,6 +194,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gcs-out", default=None)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--max-steps", type=int, default=0)
+    parser.add_argument("--max-wall-minutes", type=int, default=0)
+    parser.add_argument("--crop-lora-rank", type=int, default=0)
+    parser.add_argument("--crop-lora-blocks", type=int, default=0)
+    parser.add_argument("--num-zoom-turns", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--grad-accum", type=int, default=2)
     parser.add_argument("--group-size", type=int, default=8)
@@ -230,7 +241,18 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
     nbr_probs_t = torch.tensor(nbr_probs_np, dtype=torch.float32, device=device)
     cell_xyz = _build_cell_xyz_tensor(table, device=device)
 
-    az_model, ckpt_base = load_active_zoom_checkpoint(args.checkpoint, device=device, image_size=args.image_size)
+    az_cfg_req = ActiveZoomConfig(
+        crop_lora_rank=args.crop_lora_rank,
+        crop_lora_blocks=args.crop_lora_blocks,
+        num_zoom_turns=args.num_zoom_turns,
+    )
+    az_model, ckpt_base = load_active_zoom_checkpoint(
+        args.checkpoint, device=device, image_size=args.image_size, az_config=az_cfg_req
+    )
+    if args.num_zoom_turns > 1 and az_model.az_config.num_zoom_turns != args.num_zoom_turns:
+        az_model.az_config.num_zoom_turns = args.num_zoom_turns
+    has_crop_lora = len(az_model.crop_lora_parameters()) > 0
+    num_turns = max(1, int(az_model.az_config.num_zoom_turns))
     optimizer = _configure_trainable_params(az_model, args.stage, lr=args.lr)
     base_lrs = [float(pg["lr"]) for pg in optimizer.param_groups]
     tar_paths = _resolve_tar_paths(args.shards_dir, args.shard_glob)
@@ -299,31 +321,61 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                 elif args.stage == "fusion-sft":
                     with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                         ov_out = az_model.encode_overview(ov_t)
-                    crops, coords, z_masks = [], [], []
+                    crops1, coords1, z_masks1 = [], [], []
+                    crops2, coords2, z_masks2 = [], [], []
                     for im in batch_imgs:
                         p = float(rng.random())
                         if p < 0.15:
-                            crops.append(ov_arr[0])
-                            coords.append(action_to_box_coords(0))
-                            z_masks.append(0.0)
+                            crops1.append(ov_arr[0])
+                            coords1.append(action_to_box_coords(0))
+                            z_masks1.append(0.0)
+                            if num_turns >= 2:
+                                crops2.append(ov_arr[0])
+                                coords2.append(action_to_box_coords(0))
+                                z_masks2.append(0.0)
                         elif p < 0.65:
                             box = find_salient_zoom_box(im)
-                            crops.append(transform_image(crop_native_resolution(im, box), train=False, size=args.image_size))
-                            coords.append((box.x1 / 1000.0, box.y1 / 1000.0, box.x2 / 1000.0, box.y2 / 1000.0))
-                            z_masks.append(1.0)
+                            crops1.append(transform_image(crop_native_resolution(im, box), train=False, size=args.image_size))
+                            coords1.append((box.x1 / 1000.0, box.y1 / 1000.0, box.x2 / 1000.0, box.y2 / 1000.0))
+                            z_masks1.append(1.0)
+                            if num_turns >= 2:
+                                if float(rng.random()) < 0.5:
+                                    aid2 = int(rng.integers(1, NUM_ZOOM_ACTIONS))
+                                    box2 = ZOOM_ACTION_GRID[aid2]
+                                    crops2.append(transform_image(crop_native_resolution(im, box2), train=False, size=args.image_size))
+                                    coords2.append(action_to_box_coords(aid2))
+                                    z_masks2.append(1.0)
+                                else:
+                                    crops2.append(ov_arr[0])
+                                    coords2.append(action_to_box_coords(0))
+                                    z_masks2.append(0.0)
                         else:
                             aid = int(rng.integers(1, NUM_ZOOM_ACTIONS))
                             box = ZOOM_ACTION_GRID[aid]
-                            crops.append(transform_image(crop_native_resolution(im, box), train=False, size=args.image_size))
-                            coords.append(action_to_box_coords(aid))
-                            z_masks.append(1.0)
-                    crop_t = torch.from_numpy(np.stack(crops, axis=0)).to(device)
-                    coords_t = torch.tensor(coords, dtype=torch.float32, device=device)
-                    mask_t = torch.tensor(z_masks, dtype=torch.float32, device=device)
-                    with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                            crops1.append(transform_image(crop_native_resolution(im, box), train=False, size=args.image_size))
+                            coords1.append(action_to_box_coords(aid))
+                            z_masks1.append(1.0)
+                            if num_turns >= 2:
+                                aid2 = int(rng.integers(1, NUM_ZOOM_ACTIONS))
+                                box2 = ZOOM_ACTION_GRID[aid2]
+                                crops2.append(transform_image(crop_native_resolution(im, box2), train=False, size=args.image_size))
+                                coords2.append(action_to_box_coords(aid2))
+                                z_masks2.append(1.0)
+
+                    crop_t = torch.from_numpy(np.stack(crops1, axis=0)).to(device)
+                    coords_t = torch.tensor(coords1, dtype=torch.float32, device=device)
+                    mask_t = torch.tensor(z_masks1, dtype=torch.float32, device=device)
+                    with torch.set_grad_enabled(has_crop_lora), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                         h_crop = az_model.encode_crop(crop_t)
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                         fused = az_model.fuse_from_features(ov_out["h_ov"].detach(), h_crop, coords_t, mask_t)
+                        if num_turns >= 2:
+                            crop2_t = torch.from_numpy(np.stack(crops2, axis=0)).to(device)
+                            coords2_t = torch.tensor(coords2, dtype=torch.float32, device=device)
+                            mask2_t = torch.tensor(z_masks2, dtype=torch.float32, device=device)
+                            with torch.set_grad_enabled(has_crop_lora):
+                                h_crop2 = az_model.encode_crop(crop2_t)
+                            fused = az_model.fuse_from_features(fused["h_fused"], h_crop2, coords2_t, mask2_t)
                         loss = _compute_supervised_loss(
                             fused, gt_lats, gt_lons, cell_xyz, targets_t, nbr_ids_t, nbr_probs_t, country_t, offset_t,
                             soft_w=0.4, geo_w=0.6,
@@ -358,6 +410,8 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
                     rollout_scores = [[ov_scores[bi] for _ in range(args.group_size)] for bi in range(len(batch_imgs))]
                     best_zoom_per_img = {}
+                    state1_h = ov_out["h_ov"].detach().unsqueeze(1).expand(-1, args.group_size, -1).clone()
+                    state1_logits = ov_out["geocell_logits"].detach().unsqueeze(1).expand(-1, args.group_size, -1).clone()
                     if flat_zoom_items:
                         zcrop_t = torch.from_numpy(np.stack([x[3] for x in flat_zoom_items], axis=0)).to(device)
                         zcoord_t = torch.tensor([action_to_box_coords(x[2]) for x in flat_zoom_items], dtype=torch.float32, device=device)
@@ -370,11 +424,53 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                         zoffs = zfused["offsets"].float().cpu().numpy()
                         zdec = decode_predictions(zprobs, zoffs, table, top_k=1)
                         for idx_z, ((bi, gi, aid, _), dec) in enumerate(zip(flat_zoom_items, zdec)):
+                            state1_h[bi, gi] = zfused["h_fused"][idx_z].to(state1_h.dtype)
+                            state1_logits[bi, gi] = zfused["geocell_logits"][idx_z].to(state1_logits.dtype)
                             m = batch_metas[bi]
                             sc = float(geoguessr_score(haversine_km(dec["pred_lat"], dec["pred_lon"], float(m["latitude"]), float(m["longitude"]))))
                             rollout_scores[bi][gi] = sc
                             if bi not in best_zoom_per_img or sc > best_zoom_per_img[bi][0]:
-                                best_zoom_per_img[bi] = (sc, zh_crop[idx_z], zcoord_t[idx_z])
+                                best_zoom_per_img[bi] = (sc, zh_ov[idx_z], zh_crop[idx_z], zcoord_t[idx_z])
+
+                    if num_turns >= 2:
+                        flat_patches = ov_out["patch_tokens"].detach().unsqueeze(1).expand(-1, args.group_size, -1, -1).reshape(
+                            len(batch_imgs) * args.group_size, ov_out["patch_tokens"].shape[1], ov_out["patch_tokens"].shape[2]
+                        )
+                        flat_logits1 = state1_logits.reshape(len(batch_imgs) * args.group_size, -1)
+                        flat_prev = g_actions.reshape(-1).tolist()
+                        p_logits2 = az_model.policy_logits(flat_patches, flat_logits1, prev_actions=flat_prev).reshape(
+                            len(batch_imgs), args.group_size, -1
+                        )
+                        dist2 = torch.distributions.Categorical(logits=p_logits2.float())
+                        g_actions2 = dist2.sample()  # [B, G]
+                        old_lp2 = dist2.log_prob(g_actions2).detach()
+                        t1_zoomed = g_actions != 0
+                        flat_t2_items = []
+                        for bi, im in enumerate(batch_imgs):
+                            for gi in range(args.group_size):
+                                if not bool(t1_zoomed[bi, gi].item()):
+                                    continue
+                                aid2 = int(g_actions2[bi, gi].item())
+                                if aid2 != 0:
+                                    box2 = ZOOM_ACTION_GRID[aid2]
+                                    flat_t2_items.append((bi, gi, aid2, transform_image(crop_native_resolution(im, box2), train=False, size=args.image_size)))
+                        if flat_t2_items:
+                            zcrop2_t = torch.from_numpy(np.stack([x[3] for x in flat_t2_items], axis=0)).to(device)
+                            zcoord2_t = torch.tensor([action_to_box_coords(x[2]) for x in flat_t2_items], dtype=torch.float32, device=device)
+                            zmask2_t = torch.ones(len(flat_t2_items), dtype=torch.float32, device=device)
+                            zh_prev2 = torch.stack([state1_h[x[0], x[1]] for x in flat_t2_items], dim=0).detach()
+                            with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                                zh_crop2 = az_model.encode_crop(zcrop2_t)
+                                zfused2 = az_model.fuse_from_features(zh_prev2, zh_crop2, zcoord2_t, zmask2_t)
+                            zprobs2 = torch.softmax(zfused2["geocell_logits"].float(), dim=-1).cpu().numpy()
+                            zoffs2 = zfused2["offsets"].float().cpu().numpy()
+                            zdec2 = decode_predictions(zprobs2, zoffs2, table, top_k=1)
+                            for idx_z, ((bi, gi, aid2, _), dec) in enumerate(zip(flat_t2_items, zdec2)):
+                                m = batch_metas[bi]
+                                sc2 = float(geoguessr_score(haversine_km(dec["pred_lat"], dec["pred_lon"], float(m["latitude"]), float(m["longitude"]))))
+                                rollout_scores[bi][gi] = sc2
+                                if bi not in best_zoom_per_img or sc2 > best_zoom_per_img[bi][0]:
+                                    best_zoom_per_img[bi] = (sc2, zh_prev2[idx_z], zh_crop2[idx_z], zcoord2_t[idx_z])
 
                     adv_rows, mean_rewards = [], []
                     for bi in range(len(batch_imgs)):
@@ -387,20 +483,26 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
                     adv_t = torch.tensor(adv_rows, dtype=torch.float32, device=device)
                     new_lp = dist.log_prob(g_actions.transpose(0, 1)).transpose(0, 1)
+                    ent_term = dist.entropy()
+                    if num_turns >= 2:
+                        t1_mask_f = (g_actions != 0).float()
+                        new_lp = new_lp + t1_mask_f * dist2.log_prob(g_actions2)
+                        old_log_probs = old_log_probs + t1_mask_f * old_lp2
+                        ent_term = ent_term + t1_mask_f * dist2.entropy()
                     ratio = torch.exp(new_lp - old_log_probs)
                     clipped = torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps)
                     pg_loss = -torch.minimum(ratio * adv_t, clipped * adv_t).mean()
-                    ent_loss = -args.entropy_coef * dist.entropy().mean()
+                    ent_loss = -args.entropy_coef * ent_term.mean()
                     loss = pg_loss + ent_loss
 
                     if best_zoom_per_img:
                         b_idxs = sorted(best_zoom_per_img.keys())
-                        b_h_ov = ov_out["h_ov"][b_idxs].detach()
-                        b_h_crop = torch.stack([best_zoom_per_img[bi][1] for bi in b_idxs], dim=0).detach()
-                        b_coords = torch.stack([best_zoom_per_img[bi][2] for bi in b_idxs], dim=0)
+                        b_h_prev = torch.stack([best_zoom_per_img[bi][1] for bi in b_idxs], dim=0).detach()
+                        b_h_crop = torch.stack([best_zoom_per_img[bi][2] for bi in b_idxs], dim=0).detach()
+                        b_coords = torch.stack([best_zoom_per_img[bi][3] for bi in b_idxs], dim=0)
                         b_mask = torch.ones(len(b_idxs), dtype=torch.float32, device=device)
                         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                            b_fused = az_model.fuse_from_features(b_h_ov, b_h_crop, b_coords, b_mask)
+                            b_fused = az_model.fuse_from_features(b_h_prev, b_h_crop, b_coords, b_mask)
                             f_loss = _compute_supervised_loss(
                                 b_fused, gt_lats[b_idxs], gt_lons[b_idxs], cell_xyz, targets_t[b_idxs],
                                 nbr_ids_t, nbr_probs_t, country_t[b_idxs], offset_t[b_idxs],
@@ -416,7 +518,7 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                 step += 1
                 if step % max(1, args.grad_accum) == 0:
                     torch.nn.utils.clip_grad_norm_(az_model.parameters(), 1.0)
-                    mult = cosine_lr_multiplier(step, total_steps_est, warmup_steps, min_lr_ratio=0.1)
+                    mult = cosine_lr_multiplier(step, warmup_steps, total_steps_est, min_lr_ratio=0.1)
                     for pg, base_lr in zip(optimizer.param_groups, base_lrs):
                         pg["lr"] = base_lr * mult
                     optimizer.step()
@@ -434,7 +536,11 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                 batch_metas.clear()
                 if args.max_steps > 0 and step >= args.max_steps:
                     break
+                if args.max_wall_minutes > 0 and (time.perf_counter() - t0) >= args.max_wall_minutes * 60.0:
+                    break
             if args.max_steps > 0 and step >= args.max_steps:
+                break
+            if args.max_wall_minutes > 0 and (time.perf_counter() - t0) >= args.max_wall_minutes * 60.0:
                 break
 
         _run_val()

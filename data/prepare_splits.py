@@ -242,6 +242,69 @@ def build_oof_split_from_frames(
     return oof_split, summary
 
 
+def build_phase2d_splits_from_frames(
+    raw_train: pd.DataFrame,
+    train_1m: pd.DataFrame,
+    detective_oof: pd.DataFrame,
+    val_200: pd.DataFrame,
+    test_5000: pd.DataFrame,
+    extra_train_size: int = 1_500_000,
+    total_cells: int = 12_000,
+    min_cell_size: int = 25,
+    min_eval_km: float = 1.0,
+    seed: int = 242,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Fit 12k geocells on clean_train and sample an extra 1.5M train split disjoint from all existing splits."""
+    clean_train = clean_metadata_frame(raw_train)
+    geocells_12k_df = fit_geocells(clean_train, total_cells=total_cells, min_cell_size=min_cell_size, seed=42)
+
+    excluded_ids = (
+        set(train_1m["id"].astype(str))
+        | set(detective_oof["id"].astype(str))
+        | set(val_200["id"].astype(str))
+        | set(test_5000["id"].astype(str))
+    )
+    pool = clean_train.loc[~clean_train["id"].isin(excluded_ids)].reset_index(drop=True)
+
+    eval_ref = pd.concat([val_200[["latitude", "longitude"]], test_5000[["latitude", "longitude"]]], ignore_index=True)
+    eval_nn_km = nearest_train_distance_km(
+        eval_ref["latitude"].to_numpy(dtype=np.float64),
+        eval_ref["longitude"].to_numpy(dtype=np.float64),
+        pool["latitude"].to_numpy(dtype=np.float64),
+        pool["longitude"].to_numpy(dtype=np.float64),
+    )
+    keep_mask = eval_nn_km >= min_eval_km
+    dropped_eval_leak = int((~keep_mask).sum())
+    pool = pool.loc[keep_mask].reset_index(drop=True)
+    kept_nn_km = eval_nn_km[keep_mask]
+
+    pos = stratified_sample_indices(pool, extra_train_size, alpha=0.75, max_per_country=75_000, seed=seed)
+    train_extra_df = assign_geocells(pool.iloc[pos].reset_index(drop=True), geocells_12k_df)
+
+    overlap_count = int(len(set(train_extra_df["id"].astype(str)) & excluded_ids))
+    assert overlap_count == 0
+    min_kept_km = round(float(kept_nn_km[pos].min()), 4) if len(pos) else None
+    if min_kept_km is not None:
+        assert min_kept_km >= min_eval_km
+
+    manifest = {
+        "clean_train_rows": int(len(clean_train)),
+        "pool_after_exclusion": int(len(pool)),
+        "overlap": overlap_count,
+        "dropped_eval_leakage": dropped_eval_leak,
+        "min_eval_km": min_kept_km,
+        "train_extra_1m5": _country_summary(train_extra_df),
+        "geocells_12k": {
+            "count": int(len(geocells_12k_df)),
+            "unique_countries": int(geocells_12k_df["country_iso2"].nunique()),
+            "train_count_min": int(geocells_12k_df["train_count"].min()),
+            "train_count_median": float(geocells_12k_df["train_count"].median()),
+            "radius_p90_km_median": round(float(geocells_12k_df["radius_p90_km"].median()), 2),
+        },
+    }
+    return train_extra_df, geocells_12k_df, manifest
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -257,6 +320,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--download-only", action="store_true", help="Only fetch CSVs into raw_dir")
     parser.add_argument("--local-only", action="store_true", help="Read cached CSVs from raw_dir without network calls")
     parser.add_argument("--oof-size", type=int, default=0, help="Build detective_oof.parquet disjoint from existing splits")
+    parser.add_argument("--phase2d", action="store_true", help="Build geocells_12k.parquet and train_extra_1m5.parquet")
+    parser.add_argument("--extra-train-size", type=int, default=1_500_000)
+    parser.add_argument("--total-cells", type=int, default=12_000)
+    parser.add_argument("--min-cell-size", type=int, default=25)
     args = parser.parse_args(argv)
 
     if args.local_only:
@@ -268,6 +335,37 @@ def main(argv: list[str] | None = None) -> None:
         if args.download_only:
             print(f"Cached metadata:\n  train: {train_path}\n  test:  {test_path}")
             return
+
+    if args.phase2d:
+        train_1m = pd.read_parquet(args.output_dir / "train_1m.parquet")
+        detective_oof = pd.read_parquet(args.output_dir / "detective_oof.parquet")
+        val_200 = pd.read_parquet(args.output_dir / "val_200.parquet")
+        test_5000 = pd.read_parquet(args.output_dir / "test_5000.parquet")
+        train_extra_df, geocells_12k_df, manifest = build_phase2d_splits_from_frames(
+            load_osv5m_csv(train_path),
+            train_1m,
+            detective_oof,
+            val_200,
+            test_5000,
+            extra_train_size=args.extra_train_size,
+            total_cells=args.total_cells,
+            min_cell_size=args.min_cell_size,
+        )
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        artifacts = {
+            "geocells_12k.parquet": geocells_12k_df,
+            "train_extra_1m5.parquet": train_extra_df,
+        }
+        sha256s = {}
+        for name, frame in artifacts.items():
+            out_path = args.output_dir / name
+            frame.to_parquet(out_path, index=False)
+            sha256s[name] = _sha256_file(out_path)
+        manifest["sha256"] = sha256s
+        manifest_path = args.output_dir / "phase2d_manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote Phase 2D splits and geocells_12k to {args.output_dir}")
+        return
 
     if args.oof_size > 0:
         train_1m = pd.read_parquet(args.output_dir / "train_1m.parquet")

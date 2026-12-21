@@ -4,10 +4,13 @@ import math
 from pathlib import Path
 import time
 
+import numpy as np
+
 from data.dataset import make_torch_dataloader
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
 from infra.gcs import download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
-from instinct.geo_targets import build_haversine_soft_targets, load_geocell_table
+from instinct.active_zoom import expected_geoguessr_score_loss
+from instinct.geo_targets import GeocellAssigner, build_haversine_soft_targets, load_geocell_table
 from instinct.infer_candidates import evaluate_model_on_tar
 from instinct.model import DEFAULT_BACKBONE, InstinctConfig, build_instinct_loss, build_instinct_model
 
@@ -57,7 +60,12 @@ def append_jsonl(path: Path, record: dict) -> None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Stage 1 SigLIP-SO400M Instinct model on WebDataset shards.")
     parser.add_argument("--shards-dir", type=Path, default=Path("data/shards"))
+    parser.add_argument("--extra-shards-dir", type=Path, action="append", default=[])
+    parser.add_argument("--shard-glob", default="train_*.tar")
+    parser.add_argument("--val-tar", type=Path, default=None)
     parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
+    parser.add_argument("--reassign-geocells", action="store_true")
+    parser.add_argument("--init-backbone-from", type=Path, default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("checkpoints/instinct_1m"))
     parser.add_argument("--gcs-out", default=None)
     parser.add_argument("--backbone", default=DEFAULT_BACKBONE)
@@ -75,9 +83,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smooth-top-k", type=int, default=64)
     parser.add_argument("--country-loss-weight", type=float, default=0.25)
     parser.add_argument("--offset-loss-weight", type=float, default=0.5)
+    parser.add_argument("--geo-loss-weight", type=float, default=0.0)
     parser.add_argument("--eval-every-steps", type=int, default=1000)
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--total-steps", type=int, default=0)
+    parser.add_argument("--max-wall-minutes", type=int, default=0)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-grad-checkpointing", action="store_true")
@@ -89,9 +99,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def load_backbone_warmstart(model, ckpt_path: Path) -> int:
+    """Load matching-shape weights (backbone, head_norm, offset_head, country_head) from a prior checkpoint."""
+    import torch
+
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    src_state = ckpt.get("model", ckpt)
+    dst_state = model.state_dict()
+    loaded = 0
+    filtered = {}
+    for k, v in src_state.items():
+        if k in dst_state and dst_state[k].shape == v.shape:
+            filtered[k] = v
+            loaded += 1
+    model.load_state_dict(filtered, strict=False)
+    return loaded
+
+
 def train(args: argparse.Namespace) -> dict:
     """Run Spot-resumable Stage 1 Instinct training with hard budget abort."""
     import torch
+
+    from common.geo import latlon_to_xyz
 
     watchdog = BudgetWatchdog(
         hourly_usd=args.hourly_usd,
@@ -103,11 +132,18 @@ def train(args: argparse.Namespace) -> dict:
     log_path = args.out_dir / "train_log.jsonl"
     summary_path = args.out_dir / "train_summary.json"
 
-    train_shards = sorted(args.shards_dir.glob("train_1m_*.tar"))
+    shard_dirs = [args.shards_dir, *list(args.extra_shards_dir)]
+    train_shards = []
+    for sdir in shard_dirs:
+        train_shards.extend(sorted(sdir.glob(args.shard_glob)))
+    train_shards = sorted(train_shards)
     if not train_shards:
-        raise FileNotFoundError(f"No train_1m_*.tar shards found in {args.shards_dir}")
-    val_shard = args.shards_dir / "val_200.tar"
-    val_paths = [val_shard] if val_shard.exists() else []
+        raise FileNotFoundError(f"No {args.shard_glob} shards found in {shard_dirs}")
+    if args.val_tar is not None:
+        val_paths = sorted(args.val_tar.glob("*.tar")) if args.val_tar.is_dir() else [args.val_tar]
+    else:
+        val_shard = args.shards_dir / "val_200.tar"
+        val_paths = [val_shard] if val_shard.exists() else []
 
     torch.manual_seed(args.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -118,6 +154,10 @@ def train(args: argparse.Namespace) -> dict:
         torch.cuda.reset_peak_memory_stats()
 
     table = load_geocell_table(args.geocells)
+    assigner = GeocellAssigner(table) if args.reassign_geocells else None
+    cx, cy, cz = latlon_to_xyz(table.centroid_lats, table.centroid_lons)
+    cell_xyz = torch.tensor(np.column_stack([cx, cy, cz]), dtype=torch.float32, device=device)
+
     neighbor_ids, neighbor_probs = build_haversine_soft_targets(
         table, tau_km=args.smooth_tau_km, top_k=args.smooth_top_k
     )
@@ -132,6 +172,9 @@ def train(args: argparse.Namespace) -> dict:
         grad_checkpointing=not args.no_grad_checkpointing,
     )
     model = build_instinct_model(cfg, pretrained=True).to(device)
+    if args.init_backbone_from is not None and not args.resume:
+        loaded_tensors = load_backbone_warmstart(model, args.init_backbone_from)
+        print(f"Warm-started {loaded_tensors} tensors from {args.init_backbone_from}", flush=True)
     criterion = build_instinct_loss(cfg, neighbor_ids, neighbor_probs, table.geocell_to_country_idx).to(device)
 
     total_steps = (
@@ -148,6 +191,7 @@ def train(args: argparse.Namespace) -> dict:
 
     start_epoch = 0
     global_step = 0
+    resume_count = 0
     best_val_score = -1.0
     latest_path = args.out_dir / "latest.pt"
     best_path = args.out_dir / "best.pt"
@@ -164,6 +208,7 @@ def train(args: argparse.Namespace) -> dict:
             scheduler.load_state_dict(ckpt["scheduler"])
             start_epoch = int(ckpt.get("epoch", 0))
             global_step = int(ckpt.get("global_step", 0))
+            resume_count = int(ckpt.get("resume_count", 0)) + 1
             best_val_score = float(ckpt.get("best_val_score", -1.0))
 
     model.set_backbone_trainable(global_step >= args.freeze_backbone_steps)
@@ -183,6 +228,7 @@ def train(args: argparse.Namespace) -> dict:
             "model": model.state_dict(),
             "epoch": epoch_idx,
             "global_step": global_step,
+            "resume_count": resume_count,
             "best_val_score": best_val_score,
         }
         if include_optimizer:
@@ -235,24 +281,43 @@ def train(args: argparse.Namespace) -> dict:
         for epoch in range(start_epoch, args.epochs):
             current_epoch = epoch
             if hasattr(loader.dataset, "epoch"):
-                loader.dataset.epoch = epoch
+                loader.dataset.epoch = epoch * 1000 + resume_count
             model.train()
             micro_step = 0
+            wall_stopped = False
 
             for batch in loader:
                 if global_step == args.freeze_backbone_steps:
                     model.set_backbone_trainable(True)
 
                 imgs = batch["images"].to(device, non_blocking=(device == "cuda"))
-                gids = batch["geocell_ids"].to(device, non_blocking=(device == "cuda"))
-                target_offsets = torch.stack([batch["dlat"], batch["dlon"]], dim=-1).to(
-                    device, non_blocking=(device == "cuda")
-                )
+                if assigner is not None:
+                    new_gids, new_dlat, new_dlon = assigner.assign_batch(
+                        batch["lats"], batch["lons"], batch["countries"]
+                    )
+                    gids = torch.from_numpy(new_gids).to(device, non_blocking=(device == "cuda"))
+                    target_offsets = torch.from_numpy(np.column_stack([new_dlat, new_dlon])).to(
+                        device, non_blocking=(device == "cuda")
+                    )
+                else:
+                    gids = batch["geocell_ids"].to(device, non_blocking=(device == "cuda"))
+                    target_offsets = torch.stack([batch["dlat"], batch["dlon"]], dim=-1).to(
+                        device, non_blocking=(device == "cuda")
+                    )
+                gt_lats = torch.as_tensor(batch["lats"], dtype=torch.float32, device=device)
+                gt_lons = torch.as_tensor(batch["lons"], dtype=torch.float32, device=device)
                 images_seen += int(imgs.shape[0])
 
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                     outputs = model(imgs)
                     loss, stats = criterion(outputs, gids, target_offsets)
+                    if args.geo_loss_weight > 0.0:
+                        geo_l = expected_geoguessr_score_loss(
+                            outputs["geocell_logits"], gt_lats, gt_lons, cell_xyz
+                        )
+                        loss = loss + float(args.geo_loss_weight) * geo_l
+                        stats["geo_score_loss"] = float(geo_l.detach())
+                        stats["loss"] = float(loss.detach())
 
                 (loss / float(args.grad_accum)).backward()
                 micro_step += 1
@@ -289,6 +354,16 @@ def train(args: argparse.Namespace) -> dict:
 
                 if args.max_steps > 0 and global_step >= args.max_steps:
                     break
+                if args.max_wall_minutes > 0 and (time.perf_counter() - train_t0) >= args.max_wall_minutes * 60.0:
+                    wall_stopped = True
+                    break
+
+            if wall_stopped:
+                last_val_metrics = _run_eval(epoch)
+                if last_val_metrics is None:
+                    _save_ckpt(latest_path, epoch, include_optimizer=True)
+                    sync_file_to_gcs(latest_path, args.gcs_out)
+                break
 
             if args.max_steps > 0 and global_step >= args.max_steps:
                 if last_val_metrics is None or (args.eval_every_steps > 0 and global_step % args.eval_every_steps != 0):

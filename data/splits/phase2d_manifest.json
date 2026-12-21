@@ -1,0 +1,65 @@
+{
+  "clean_train_rows": 4894684,
+  "pool_after_exclusion": 3494684,
+  "overlap": 0,
+  "dropped_eval_leakage": 0,
+  "min_eval_km": 1.0003,
+  "train_extra_1m5": {
+    "rows": 1500000,
+    "unique_countries": 147,
+    "max_country_share": 0.05,
+    "top10_countries": {
+      "US": {
+        "count": 75000,
+        "share": 0.05
+      },
+      "FR": {
+        "count": 75000,
+        "share": 0.05
+      },
+      "RU": {
+        "count": 75000,
+        "share": 0.05
+      },
+      "DE": {
+        "count": 75000,
+        "share": 0.05
+      },
+      "JP": {
+        "count": 74639,
+        "share": 0.0498
+      },
+      "AU": {
+        "count": 60494,
+        "share": 0.0403
+      },
+      "BR": {
+        "count": 53743,
+        "share": 0.0358
+      },
+      "GB": {
+        "count": 52803,
+        "share": 0.0352
+      },
+      "SE": {
+        "count": 50931,
+        "share": 0.034
+      },
+      "IT": {
+        "count": 45464,
+        "share": 0.0303
+      }
+    }
+  },
+  "geocells_12k": {
+    "count": 12000,
+    "unique_countries": 222,
+    "train_count_min": 1,
+    "train_count_median": 300.0,
+    "radius_p90_km_median": 15.61
+  },
+  "sha256": {
+    "geocells_12k.parquet": "2fe963a9765c642b01cca58f3087d89896a1706555803af6bb9e1a34593a2737",
+    "train_extra_1m5.parquet": "9c9ae09b4c60cb21ae7d8e62ea8c621be1010f27bd41076340c41cc90bfa7e4e"
+  }
+}

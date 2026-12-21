@@ -1,0 +1,14 @@
+{
+  "count": 4092,
+  "mean_score_5000": 4875.41,
+  "mean_score_25000": 24377.04,
+  "median_km": 11.46,
+  "mean_km": 99.66,
+  "country_acc": 0.9648,
+  "recall_25km": 0.728,
+  "recall_200km": 0.955,
+  "recall_750km": 0.9836,
+  "top5_country_acc": 0.9795,
+  "top5_min_km_median": 7.76,
+  "contested_frac": 0.9949
+}

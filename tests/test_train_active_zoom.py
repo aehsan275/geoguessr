@@ -101,3 +101,51 @@ def test_train_and_eval_active_zoom_smoke(tmp_path: Path):
     rep = evaluate_active_zoom_on_tar(az_model, [tar_path], table, batch_size=2, device="cpu", image_size=224)
     assert rep["count"] == 4
     assert set(rep["modes"].keys()) == {"overview", "random_crop", "salient_crop", "policy"}
+
+
+def test_train_and_eval_active_zoom_v2_two_turn_croplora(tmp_path: Path):
+    tar_path, geocells_path, ckpt_path = _write_synthetic_shard_and_geocells(tmp_path, n_samples=4)
+
+    args_f = parse_args([
+        "--stage", "fusion-sft",
+        "--checkpoint", str(ckpt_path),
+        "--shards-dir", str(tar_path),
+        "--val-tar", str(tar_path),
+        "--geocells", str(geocells_path),
+        "--out-dir", str(tmp_path / "out_v2_f"),
+        "--crop-lora-rank", "4",
+        "--crop-lora-blocks", "2",
+        "--num-zoom-turns", "2",
+        "--batch-size", "2",
+        "--max-steps", "1",
+        "--image-size", "224",
+        "--device", "cpu",
+    ])
+    sum_f = train_active_zoom(args_f)
+    assert sum_f["steps"] == 1
+    assert (tmp_path / "out_v2_f" / "best.pt").exists()
+
+    args_g = parse_args([
+        "--stage", "grpo",
+        "--checkpoint", str(tmp_path / "out_v2_f" / "best.pt"),
+        "--shards-dir", str(tar_path),
+        "--val-tar", str(tar_path),
+        "--geocells", str(geocells_path),
+        "--out-dir", str(tmp_path / "out_v2_g"),
+        "--num-zoom-turns", "2",
+        "--batch-size", "2",
+        "--group-size", "2",
+        "--max-steps", "1",
+        "--image-size", "224",
+        "--device", "cpu",
+    ])
+    sum_g = train_active_zoom(args_g)
+    assert sum_g["steps"] == 1
+
+    table = load_geocell_table(geocells_path)
+    az_model, _ = load_active_zoom_checkpoint(tmp_path / "out_v2_g" / "best.pt", device="cpu", image_size=224)
+    assert az_model.az_config.num_zoom_turns == 2
+    assert az_model.az_config.crop_lora_rank == 4
+    rep = evaluate_active_zoom_on_tar(az_model, [tar_path], table, batch_size=2, device="cpu", image_size=224)
+    assert rep["count"] == 4
+    assert "policy_turn2_zoom_rate" in rep

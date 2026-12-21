@@ -63,6 +63,9 @@ class ActiveZoomConfig:
     fusion_hidden_dim: int = 1024
     dropout: float = 0.1
     grid_size: int = 7
+    crop_lora_rank: int = 0
+    crop_lora_blocks: int = 0
+    num_zoom_turns: int = 1
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -74,12 +77,32 @@ class ActiveZoomConfig:
 
 
 def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = None):
-    """Wrap an InstinctModel with a spatial zoom policy head and zero-init residual fusion head."""
+    """Wrap an InstinctModel with a spatial zoom policy head, optional CropLoRA, and zero-init residual fusion."""
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
 
     cfg = config or ActiveZoomConfig()
+
+    class CropLoRALinear(nn.Module):
+        def __init__(self, base: nn.Linear, rank: int, alpha: float) -> None:
+            super().__init__()
+            self.base = base
+            for p in self.base.parameters():
+                p.requires_grad = False
+            self.rank = int(rank)
+            self.scale = float(alpha) / float(rank)
+            self.enabled = False
+            self.lora_A = nn.Parameter(torch.empty(self.rank, base.in_features))
+            self.lora_B = nn.Parameter(torch.zeros(base.out_features, self.rank))
+            nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
+
+        def forward(self, x):
+            out = self.base(x)
+            if self.enabled:
+                delta = (x @ self.lora_A.t()) @ self.lora_B.t()
+                out = out + delta.to(out.dtype) * self.scale
+            return out
 
     class ActiveZoomModel(nn.Module):
         def __init__(self, base_model, az_cfg: ActiveZoomConfig) -> None:
@@ -87,6 +110,19 @@ def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = No
             self.instinct = base_model
             self.az_config = az_cfg
             feat_dim = int(base_model.backbone.num_features)
+
+            if az_cfg.crop_lora_rank > 0 and az_cfg.crop_lora_blocks > 0:
+                blocks = getattr(self.instinct.backbone, "blocks", None)
+                if blocks is not None:
+                    alpha = 2.0 * float(az_cfg.crop_lora_rank)
+                    for blk in blocks[-int(az_cfg.crop_lora_blocks) :]:
+                        attn = getattr(blk, "attn", None)
+                        if attn is None:
+                            continue
+                        for attr in ("qkv", "proj"):
+                            lin = getattr(attn, attr, None)
+                            if isinstance(lin, nn.Linear):
+                                setattr(attn, attr, CropLoRALinear(lin, az_cfg.crop_lora_rank, alpha))
 
             self.policy_proj = nn.Conv2d(feat_dim, az_cfg.policy_dim, kernel_size=3, padding=1)
             self.policy_pool = nn.AdaptiveAvgPool2d((az_cfg.grid_size, az_cfg.grid_size))
@@ -109,7 +145,20 @@ def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = No
                 fusion_out,
             )
 
+        def set_crop_lora_enabled(self, enabled: bool) -> None:
+            for mod in self.instinct.backbone.modules():
+                if isinstance(mod, CropLoRALinear):
+                    mod.enabled = enabled
+
+        def crop_lora_parameters(self) -> list:
+            params = []
+            for mod in self.instinct.backbone.modules():
+                if isinstance(mod, CropLoRALinear):
+                    params.extend([mod.lora_A, mod.lora_B])
+            return params
+
         def encode_overview(self, overview_tensor) -> dict:
+            self.set_crop_lora_enabled(False)
             tokens = self.instinct.backbone.forward_features(overview_tensor)
             n_prefix = int(getattr(self.instinct.backbone, "num_prefix_tokens", 0))
             patch_tokens = tokens[:, n_prefix:, :]
@@ -123,7 +172,7 @@ def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = No
                 "offsets": self.instinct.offset_head(h_ov),
             }
 
-        def policy_logits(self, patch_tokens, geocell_logits):
+        def policy_logits(self, patch_tokens, geocell_logits, prev_actions=None):
             probs = torch.softmax(geocell_logits.float(), dim=-1)
             max_prob = probs.max(dim=-1).values
             norm_ent = -(probs * torch.log(probs.clamp_min(1e-8))).sum(dim=-1) / math.log(probs.shape[-1])
@@ -140,10 +189,21 @@ def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = No
             spatial = self.policy_spatial_head(torch.cat([pooled, unc_map], dim=1)).reshape(bsz, 2 * self.az_config.grid_size * self.az_config.grid_size)
             global_feat = proj.mean(dim=(2, 3))
             no_zoom = self.no_zoom_head(torch.cat([global_feat, unc], dim=-1))
-            return torch.cat([no_zoom, spatial], dim=-1)
+            logits = torch.cat([no_zoom, spatial], dim=-1)
+            if prev_actions is not None:
+                logits = logits.float().clone()
+                for bi, aid in enumerate(prev_actions):
+                    aid_int = int(aid)
+                    if aid_int > 0:
+                        logits[bi, aid_int] = -1e9
+            return logits
 
         def encode_crop(self, crop_tensor):
-            h_raw = self.instinct.backbone(crop_tensor)
+            self.set_crop_lora_enabled(True)
+            try:
+                h_raw = self.instinct.backbone(crop_tensor)
+            finally:
+                self.set_crop_lora_enabled(False)
             return self.instinct.head_norm(h_raw)
 
         def fuse_from_features(self, h_ov, h_crop, box_coords, zoom_mask) -> dict:
@@ -151,14 +211,18 @@ def build_active_zoom_model(instinct_model, config: ActiveZoomConfig | None = No
             delta_h = self.fusion_mlp(fusion_in)
             h_fused = h_ov + zoom_mask.to(delta_h.dtype).unsqueeze(-1) * delta_h
             return {
+                "h_fused": h_fused,
                 "geocell_logits": self.instinct.geocell_head(h_fused),
                 "country_logits": self.instinct.country_head(h_fused),
                 "offsets": self.instinct.offset_head(h_fused),
                 "delta_h": delta_h,
             }
 
-        def fuse_crop(self, overview_out: dict, crop_tensor, box_coords, zoom_mask) -> dict:
+        def step_fuse(self, h_state, crop_tensor, box_coords, zoom_mask) -> dict:
             h_crop = self.encode_crop(crop_tensor)
-            return self.fuse_from_features(overview_out["h_ov"], h_crop, box_coords, zoom_mask)
+            return self.fuse_from_features(h_state, h_crop, box_coords, zoom_mask)
+
+        def fuse_crop(self, overview_out: dict, crop_tensor, box_coords, zoom_mask) -> dict:
+            return self.step_fuse(overview_out["h_ov"], crop_tensor, box_coords, zoom_mask)
 
     return ActiveZoomModel(instinct_model, cfg)

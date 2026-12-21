@@ -7,7 +7,13 @@ import pandas as pd
 from PIL import Image
 import pytest
 
-from data.pack_images import load_split_lookup, pack_eval_shards, pack_train_shards, pack_zips_to_tar
+from data.pack_images import (
+    load_split_lookup,
+    pack_dual_train_shards,
+    pack_eval_shards,
+    pack_train_shards,
+    pack_zips_to_tar,
+)
 from infra.budget import BudgetExceededError, BudgetWatchdog
 
 
@@ -162,4 +168,65 @@ def test_pack_train_parallel_gcs_skip_and_budget_abort(tmp_path, monkeypatch):
         pack_train_shards(splits_dir, tmp_path / "shards_abort", tmp_path / "work", start=0, end=2, keep_zips=True, watchdog=wd)
     aborted_manifest = json.loads((tmp_path / "shards_abort" / "train_pack_manifest.json").read_text(encoding="utf-8"))
     assert aborted_manifest["aborted_for_budget"] is True
+
+
+def test_pack_dual_train_shards_single_download_and_remote_skip(tmp_path, monkeypatch):
+    splits_dir = tmp_path / "splits"
+    splits_dir.mkdir()
+    _make_split_parquet(splits_dir / "train_extra_1m5.parquet", ["e0", "e1", "e2"])
+    _make_split_parquet(splits_dir / "detective_oof.parquet", ["o0", "o1", "o2"])
+
+    zips_dir = tmp_path / "mock_zips"
+    zips_dir.mkdir()
+    for idx in range(3):
+        with zipfile.ZipFile(zips_dir / f"train_{idx:02d}.zip", "w") as zf:
+            zf.writestr(f"e{idx}.jpg", _jpeg_bytes((10 + 40 * idx, 50, 90)))
+            zf.writestr(f"o{idx}.jpg", _jpeg_bytes((20 + 40 * idx, 90, 50)))
+
+    downloads = []
+
+    def _fake_download(split, idx, work_dir):
+        downloads.append(idx)
+        return zips_dir / f"{split}_{idx:02d}.zip"
+
+    monkeypatch.setattr("data.pack_images.download_osv5m_zip", _fake_download)
+
+    def _fake_list_remote(gcs_dir):
+        if "2m5" in gcs_dir:
+            return {"train_extra_1m5_00.tar"}
+        return set()
+
+    uploaded = []
+    monkeypatch.setattr("data.pack_images._list_remote_shards", _fake_list_remote)
+    monkeypatch.setattr(
+        "data.pack_images._upload_to_gcs",
+        lambda local_path, gcs_dir: uploaded.append((gcs_dir, local_path.name)),
+    )
+
+    out_dir = tmp_path / "shards_dual"
+    manifest = pack_dual_train_shards(
+        splits_dir,
+        out_dir,
+        tmp_path / "work",
+        start=0,
+        end=3,
+        keep_zips=True,
+        workers=1,
+        split_name="train_extra_1m5",
+        gcs_out="gs://bucket/shards_2m5",
+        extra_split_name="detective_oof",
+        extra_gcs_out="gs://bucket/shards_oof",
+        oof_start=1,
+        oof_end=2,
+        delete_local_after_upload=True,
+    )
+    # idx 0 is skipped completely because primary is remote and 0 is outside oof_start..oof_end
+    assert downloads == [1, 2]
+    assert manifest["written_primary"] == 2
+    assert manifest["written_extra"] == 1
+    assert set(uploaded) == {
+        ("gs://bucket/shards_2m5", "train_extra_1m5_01.tar"),
+        ("gs://bucket/shards_oof", "detective_oof_01.tar"),
+        ("gs://bucket/shards_2m5", "train_extra_1m5_02.tar"),
+    }
 

@@ -3,9 +3,11 @@ import pandas as pd
 import pytest
 
 from common.geo import haversine_km
+from data.build_geocells import assign_geocells
 from instinct.geo_targets import (
     OFFSET_DLAT_CLIP,
     OFFSET_DLON_CLIP,
+    GeocellAssigner,
     build_haversine_soft_targets,
     decode_predictions,
     load_geocell_table,
@@ -76,3 +78,32 @@ def test_decode_predictions_offset_clipping_and_antimeridian(tmp_path):
 
     assert decoded[1]["pred_geocell_id"] == 3
     assert decoded[1]["pred_lon"] == pytest.approx(-179.10, abs=1e-4)
+
+
+def test_geocell_assigner_matches_assign_geocells(tmp_path):
+    p = tmp_path / "geocells.parquet"
+    _write_test_geocells(p)
+    df_cells = pd.read_parquet(p)
+    table = load_geocell_table(p)
+    assigner = GeocellAssigner(table)
+
+    pts = pd.DataFrame(
+        {
+            "latitude": [43.50, 40.80, 35.70, 51.50],
+            "longitude": [-80.50, -74.05, -179.95, -0.12],
+            "country_iso2": ["CA", "US", "JP", "GB"],
+        }
+    )
+    expected = assign_geocells(pts, df_cells)
+    gids, dlat, dlon = assigner.assign_batch(
+        pts["latitude"].to_numpy(),
+        pts["longitude"].to_numpy(),
+        pts["country_iso2"].tolist(),
+    )
+    assert gids.tolist() == expected["geocell_id"].tolist()
+    np.testing.assert_allclose(
+        dlat, np.clip(expected["dlat"].to_numpy(), -OFFSET_DLAT_CLIP, OFFSET_DLAT_CLIP), atol=1e-5
+    )
+    np.testing.assert_allclose(
+        dlon, np.clip(expected["dlon"].to_numpy(), -OFFSET_DLON_CLIP, OFFSET_DLON_CLIP), atol=1e-5
+    )
