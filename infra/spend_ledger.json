@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 215.4183,
+  "total_cad": 246.8358,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -358,6 +358,27 @@
       "elapsed_seconds": 9600.0,
       "cost_cad": 1.0,
       "timestamp_utc": "2026-12-21T12:52:22Z"
+    },
+    {
+      "label": "phase-2e-instinct-gsv-stalled-attempt1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 7200.0,
+      "cost_cad": 6.39,
+      "timestamp_utc": "2026-12-21T14:56:09Z"
+    },
+    {
+      "label": "phase-2e-instinct-gsv-chunk1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 10800.0,
+      "cost_cad": 9.585,
+      "timestamp_utc": "2026-12-21T18:49:54Z"
+    },
+    {
+      "label": "phase-2e-instinct-gsv-chunk2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 17400.0,
+      "cost_cad": 15.4425,
+      "timestamp_utc": "2026-12-21T23:55:53Z"
     }
   ]
 }
