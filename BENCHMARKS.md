@@ -62,6 +62,28 @@ Phase 2D Instinct `2.5M / 12k` top-5 metrics on `test_5000`: **`90.92%`** top-5 
 - **Stage 1 Instinct (`~415M`):** `16,055 / 25,000` (`4/5` countries, median `368.8 km`; `FR` 303.2 km, `US` 368.8 km, `RU` 1,261.8 km, `ZA→AU` 10,747.1 km, `ES` 33.9 km).
 - **Phase 2C Active-Zoom GRPO (`~422M`):** **`16,922 / 25,000`** (`+867 pts`, `3/5` countries + `BJ→TG` border at 135.1 km, median **`252.6 km`**; `DE` 133.5 km, `BJ→TG` 135.1 km, `CL→NZ` 9,176.5 km, `IN` 252.6 km, `AU` 946.9 km).
 
+## Phase 2E: Mixed GSV Domain Adaptation + 2-Turn Active-Zoom V2 + `1.2M` FAISS kNN
+
+Trained on `1.2M` mixed GSV (`600k` `world-streetview-500k` + `600k` `streetview-acw-300k`) + `100k` unseen GSV OOF (`0` panoid overlap, `>= 1.0002 km` from val).
+
+| Variant | `acw_val_2998` Mean / 5k | `acw_val_2998` Est. / 25k | `acw_val_2998` Country | `world_gsv_val_3000` Mean / 5k | `world_gsv_val_3000` Est. / 25k | `world_gsv_val_3000` Country | `test_5000` Mean / 5k |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Stage 1 `instinct_gsv_1m2` (`9,453` steps) | 4,395.84 | 21,979.20 | 87.86% | 4,350.51 | 21,752.55 | 91.03% | 3,452.46 |
+| 2-Turn Active-Zoom V2 (`overview`) | 4,395.86 | 21,979.30 | — | 4,354.83 | 21,774.15 | — | 3,450.19 |
+| 2-Turn Active-Zoom V2 (`policy`) | 4,391.78 | 21,958.90 | — | 4,356.62 | 21,783.11 | 94.13% (top-5) | 3,511.83 (`+61.64`) |
+| **2-Turn Active-Zoom V2 + `1.2M` FAISS kNN** | **4,425.00** | **22,125.00** | **89.13%** (`93.43%` top-5) | **4,367.28** | **21,836.39** | **91.47%** (`95.20%` top-5) | 3,351.28 |
+
+*(Best kNN config: `beta=1.0, tau_sim=0.1, top_k=16`; medians: `acw_val_2998` `115.95 km` / `58.82 km` top-5 min; `world_gsv_val_3000` `137.89 km` / `66.53 km` top-5 min.)*
+
+**Live 5-Round Google Street View (`openguessr.com`, `Singleplayer · World · NMPZ`):**
+- **Phase 2E Active-Zoom V2 (`checkpoints/active_zoom_gsv/best.pt`):** **`21,029.46 / 25,000`** (`4,205.89 / 5,000` mean, **`169.0 km` median**, `4/5` exact countries + `LK→IN` coastal neighbor):
+  - Round 1: `PT` (Faro) — `7.4 km` (**4,981.53**)
+  - Round 2: `US` (Tennessee) — `169.0 km` (**4,594.86**)
+  - Round 3: `BR` (Santa Catarina → Minas Gerais) — `1,207.7 km` (**2,733.51**)
+  - Round 4: `LK` (Western Province) — `8.5 km` (**4,978.80**)
+  - Round 5: `LK → IN` (Kerala coast) — `580.3 km` (**3,740.76**)
+- **Live GCP Billing Snapshot (Phase 2E End):** `CA$256.62` used / `CA$170.60` remaining (`0` VMs / `0` disks).
+
 ## Key Engineering Takeaways
 
 1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).
