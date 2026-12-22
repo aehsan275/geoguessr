@@ -13,11 +13,34 @@ from scipy.spatial import cKDTree
 
 from common.geo import EARTH_RADIUS_KM, latlon_to_xyz
 from data.pack_images import _add_bytes_to_tar, is_valid_jpeg_bytes
-from infra.gcs import upload_file
+from infra.gcs import upload_file, upload_files_batch
 from instinct.geo_targets import GeocellAssigner, load_geocell_table
 
 WORLD_GSV_REPO = "josefbednar/world-streetview-500k"
 ACW_GSV_REPO = "josefbednar/streetview-acw-300k"
+HARD_PRIORITY_COUNTRIES = frozenset(
+    {
+        "AR", "UY", "CL", "PE", "BO", "EC", "CO", "ZA", "BW", "SZ", "LS", "NA",
+        "AU", "NZ", "ID", "MY", "PH", "TH", "KH", "LA", "LK", "BD", "BT", "MN",
+        "KZ", "KG", "NG", "GH", "KE", "UG", "RW", "SN", "TN", "JO", "IL", "AE",
+        "QA", "OM", "TR", "GR", "BG", "RO", "RS", "HR", "BA", "ME", "AL", "MK",
+        "UA", "RU", "IS", "FO", "GL", "PR", "DO", "GT", "PA", "CR", "MX", "BR", "IN",
+    }
+)
+
+
+def filter_hard_priority_rows(
+    df: pd.DataFrame,
+    common_keep_prob: float,
+    rng: np.random.Generator,
+) -> pd.DataFrame:
+    """Keep 100% of `HARD_PRIORITY_COUNTRIES` and subsample common countries at `common_keep_prob`."""
+    if len(df) == 0 or common_keep_prob >= 1.0:
+        return df.reset_index(drop=True)
+    countries = [str(c).strip().upper() if pd.notna(c) else "" for c in df["country_code"]]
+    is_prio = np.array([c in HARD_PRIORITY_COUNTRIES for c in countries], dtype=bool)
+    keep_common = rng.random(len(df)) < float(common_keep_prob)
+    return df.loc[is_prio | keep_common].reset_index(drop=True)
 
 
 def build_val_exclusion_index(
@@ -212,15 +235,22 @@ def pack_gsv_splits(
     min_val_km: float = 1.0,
     seed: int = 42,
     max_wall_minutes: int = 0,
+    mode: str = "standard",
+    common_keep_prob: float = 0.4,
 ) -> dict:
     """Pack mixed `world-streetview-500k` + `streetview-acw-300k` shards with zero panoid/spatial leakage."""
     t0 = time.perf_counter()
+    extra_hard = mode == "extra-hard"
+    if extra_hard:
+        oof_max = 0
+        num_oof_shards = 0
     out_dir.mkdir(parents=True, exist_ok=True)
     train_dir = out_dir / "train"
     oof_dir = out_dir / "oof"
     cache_dir = out_dir / "_hf_cache"
     train_dir.mkdir(parents=True, exist_ok=True)
-    oof_dir.mkdir(parents=True, exist_ok=True)
+    if num_oof_shards > 0:
+        oof_dir.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     table = load_geocell_table(geocells_path)
@@ -251,7 +281,10 @@ def pack_gsv_splits(
         val_panoids.update(pset)
         val_lats.append(vdf["latitude"].to_numpy(dtype=np.float64))
         val_lons.append(vdf["longitude"].to_numpy(dtype=np.float64))
-        _sync_tar_and_cleanup(tar_path, gcs_out)
+        if extra_hard:
+            tar_path.unlink(missing_ok=True)
+        else:
+            _sync_tar_and_cleanup(tar_path, gcs_out)
         print(f"Packed val {src_name}: {cnt} rows", flush=True)
 
     _, val_tree = build_val_exclusion_index(
@@ -259,7 +292,8 @@ def pack_gsv_splits(
     )
 
     # 2. Open train and OOF sharded tars.
-    train_paths = [train_dir / f"gsv_train_{i:02d}.tar" for i in range(num_train_shards)]
+    shard_prefix = "gsv_train_hard" if extra_hard else "gsv_train"
+    train_paths = [train_dir / f"{shard_prefix}_{i:02d}.tar" for i in range(num_train_shards)]
     oof_paths = [oof_dir / f"gsv_oof_{i:02d}.tar" for i in range(num_oof_shards)]
     train_tars = [tarfile.open(p, "w") for p in train_paths]
     oof_tars = [tarfile.open(p, "w") for p in oof_paths]
@@ -282,8 +316,13 @@ def pack_gsv_splits(
     try:
         for src_name, repo_id, t_cap, o_cap in train_specs:
             all_train_files = _list_repo_parquets(repo_id, "data/train-")
-            # Sample ~150 evenly spaced shards (~750k rows) so global coverage is uniform.
-            chosen_files = select_evenly_spaced_files(all_train_files, max_files=150)
+            # Sample ~150 evenly spaced shards in standard mode, or strictly unused shards in extra-hard mode.
+            std_files = select_evenly_spaced_files(all_train_files, max_files=150)
+            if extra_hard:
+                std_set = set(std_files)
+                chosen_files = [f for f in all_train_files if f not in std_set]
+            else:
+                chosen_files = std_files
             rng.shuffle(chosen_files)
             for shard_idx, tf in enumerate(chosen_files):
                 if train_counts[src_name] >= t_cap and oof_counts[src_name] >= o_cap:
@@ -307,6 +346,8 @@ def pack_gsv_splits(
                 buckets = [assign_panoid_bucket(pid) for pid in clean_df["panoid"]]
                 oof_mask = np.array([b == "oof" for b in buckets], dtype=bool)
                 train_df = clean_df.loc[~oof_mask].reset_index(drop=True)
+                if extra_hard:
+                    train_df = filter_hard_priority_rows(train_df, common_keep_prob=common_keep_prob, rng=rng)
                 oof_df = clean_df.loc[oof_mask].reset_index(drop=True)
 
                 need_t = max(0, t_cap - train_counts[src_name])
@@ -341,10 +382,14 @@ def pack_gsv_splits(
         for t in oof_tars:
             t.close()
 
-    for p in train_paths + oof_paths:
-        _sync_tar_and_cleanup(p, gcs_out)
+    if gcs_out:
+        upload_files_batch(train_paths, f"{gcs_out.rstrip('/')}/train", unlink=True)
+        if oof_paths:
+            upload_files_batch(oof_paths, f"{gcs_out.rstrip('/')}/oof", unlink=True)
 
     manifest = {
+        "mode": mode,
+        "common_keep_prob": common_keep_prob if extra_hard else 1.0,
         "world_repo": world_repo,
         "acw_repo": acw_repo,
         "geocells_path": str(geocells_path),
@@ -367,7 +412,8 @@ def pack_gsv_splits(
         "num_oof_shards": num_oof_shards,
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
-    manifest_path = out_dir / "gsv_manifest.json"
+    manifest_name = "gsv_hard_manifest.json" if extra_hard else "gsv_manifest.json"
+    manifest_path = out_dir / manifest_name
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if gcs_out:
         upload_file(manifest_path, gcs_out.rstrip("/"))
@@ -387,6 +433,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--min-val-km", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-wall-minutes", type=int, default=0)
+    p.add_argument("--mode", choices=("standard", "extra-hard"), default="standard")
+    p.add_argument("--common-keep-prob", type=float, default=0.4)
     return p.parse_args(argv)
 
 
@@ -404,6 +452,8 @@ def main(argv: list[str] | None = None) -> None:
         min_val_km=args.min_val_km,
         seed=args.seed,
         max_wall_minutes=args.max_wall_minutes,
+        mode=args.mode,
+        common_keep_prob=args.common_keep_prob,
     )
     print(json.dumps(manifest, indent=2), flush=True)
 

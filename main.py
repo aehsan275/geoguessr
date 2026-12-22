@@ -16,6 +16,8 @@ COMMANDS = {
     "eval-detective": "detective.eval_detective",
     "train-sft": "detective.train_sft",
     "train-grpo": "detective.train_grpo",
+    "export-duel-pack": "eval.export_duel_pack",
+    "predict": "serve.predict",
     "budget": "infra.budget",
     "gcp": "infra.gcp_vm",
 }

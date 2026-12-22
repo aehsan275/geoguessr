@@ -1,0 +1,143 @@
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from data.transforms import SIGLIP_IMAGE_SIZE, transform_image
+from detective.zoom_env import crop_native_resolution
+from instinct.active_zoom import ZOOM_ACTION_GRID, action_to_box_coords
+from instinct.eval_active_zoom import load_active_zoom_checkpoint
+from instinct.geo_targets import GeocellTable, decode_predictions, load_geocell_table
+from instinct.knn_retrieval import blend_knn_logits
+
+
+def apply_openguessr_hud_crop(im: Image.Image) -> Image.Image:
+    """Crop out OpenGuessr HUD bars so the panorama matches training framing."""
+    w, h = im.size
+    return im.crop((int(0.08 * w), int(0.08 * h), int(0.92 * w), int(0.68 * h)))
+
+
+def predict_image(
+    az_model,
+    image: Image.Image,
+    table: GeocellTable,
+    image_size: int = SIGLIP_IMAGE_SIZE,
+    hud_crop: bool = False,
+    device: str = "cpu",
+    index=None,
+    meta_gids: np.ndarray | None = None,
+    knn_beta: float = 0.0,
+    knn_tau_sim: float = 0.1,
+    knn_top_k: int = 16,
+    knn_temp: float = 1.0,
+) -> dict:
+    """Run 2-turn Active-Zoom V2 (+ optional FAISS kNN) inference on a single PIL image."""
+    import torch
+
+    work_im = apply_openguessr_hud_crop(image.convert("RGB")) if hud_crop else image.convert("RGB")
+    ov_t = torch.from_numpy(transform_image(work_im, train=False, size=image_size)).unsqueeze(0).to(device)
+    num_turns = max(1, int(getattr(az_model.az_config, "num_zoom_turns", 1)))
+
+    az_model.eval()
+    with torch.inference_mode():
+        ov_out = az_model.encode_overview(ov_t)
+        h_state = ov_out["h_ov"]
+        logits = ov_out["geocell_logits"]
+        offsets = ov_out["offsets"]
+
+        actions: list[int] = []
+        prev_actions: list[int] | None = None
+        for _ in range(num_turns):
+            p_logits = az_model.policy_logits(ov_out["patch_tokens"], logits, prev_actions=prev_actions)
+            aid = int(p_logits.argmax(dim=-1).item())
+            actions.append(aid)
+            if aid == 0:
+                break
+            crop_im = crop_native_resolution(work_im, ZOOM_ACTION_GRID[aid])
+            crop_t = torch.from_numpy(transform_image(crop_im, train=False, size=image_size)).unsqueeze(0).to(device)
+            box_t = torch.tensor([action_to_box_coords(aid)], dtype=torch.float32, device=device)
+            mask_t = torch.ones((1,), dtype=torch.float32, device=device)
+            fused = az_model.step_fuse(h_state, crop_t, box_t, mask_t)
+            h_state = fused["h_fused"]
+            logits = fused["geocell_logits"]
+            offsets = fused["offsets"]
+            prev_actions = [aid]
+
+        logits_np = logits.float().cpu().numpy()
+        off_np = offsets.float().cpu().numpy()
+        if index is not None and meta_gids is not None and knn_beta > 0.0:
+            h_norm = ov_out["h_ov"].float()
+            h_norm = h_norm / h_norm.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+            sims, idxs = index.search(np.ascontiguousarray(h_norm.cpu().numpy(), dtype=np.float32), int(knn_top_k))
+            blended_logp = blend_knn_logits(
+                logits_np,
+                sims,
+                meta_gids[idxs],
+                num_geocells=table.num_geocells,
+                beta=knn_beta,
+                tau_sim=knn_tau_sim,
+                temp=knn_temp,
+            )
+            probs = np.exp(blended_logp)
+            probs /= np.maximum(probs.sum(axis=1, keepdims=True), 1e-12)
+        else:
+            probs = torch.softmax(logits.float(), dim=-1).cpu().numpy()
+
+    dec = decode_predictions(probs, off_np, table, top_k=5)[0]
+    dec["actions"] = actions
+    return dec
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Run single-image Active-Zoom V2 (+ optional FAISS kNN) prediction.")
+    p.add_argument("--checkpoint", type=Path, required=True)
+    p.add_argument("--geocells", type=Path, required=True)
+    p.add_argument("--image", type=Path, required=True)
+    p.add_argument("--hud-crop", action="store_true")
+    p.add_argument("--index-dir", type=Path, default=None)
+    p.add_argument("--knn-beta", type=float, default=0.0)
+    p.add_argument("--knn-tau-sim", type=float, default=0.1)
+    p.add_argument("--knn-top-k", type=int, default=16)
+    p.add_argument("--knn-temp", type=float, default=1.0)
+    p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    import torch
+
+    args = parse_args(argv)
+    device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
+    table = load_geocell_table(args.geocells)
+    az_model, _ = load_active_zoom_checkpoint(args.checkpoint, device=device)
+
+    index = None
+    meta_gids = None
+    if args.index_dir is not None and args.knn_beta > 0.0:
+        import faiss
+
+        index = faiss.read_index(str(args.index_dir / "knn_2m5.faiss"))
+        meta = np.load(args.index_dir / "knn_2m5_meta.npz")
+        meta_gids = meta["geocell_id"]
+
+    with Image.open(args.image) as im:
+        res = predict_image(
+            az_model,
+            im,
+            table,
+            hud_crop=args.hud_crop,
+            device=device,
+            index=index,
+            meta_gids=meta_gids,
+            knn_beta=args.knn_beta,
+            knn_tau_sim=args.knn_tau_sim,
+            knn_top_k=args.knn_top_k,
+            knn_temp=args.knn_temp,
+        )
+    print(json.dumps(res, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()

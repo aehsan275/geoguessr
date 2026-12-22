@@ -176,6 +176,7 @@ def make_torch_dataloader(
     kwargs = {}
     if eff_workers > 0:
         kwargs["prefetch_factor"] = prefetch_factor
+        kwargs["persistent_workers"] = True
     return DataLoader(
         _ShardDataset(),
         batch_size=batch_size,
