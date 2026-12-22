@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from common.geo import geoguessr_score, haversine_km
-from data.dataset import iter_tar_samples
+from data.dataset import iter_tar_samples, make_torch_dataloader
 from data.transforms import SIGLIP_IMAGE_SIZE, transform_image
 from instinct.eval_active_zoom import load_active_zoom_checkpoint
 from instinct.geo_targets import GeocellAssigner, GeocellTable, decode_predictions, load_geocell_table
@@ -85,14 +85,41 @@ def extract_overview_embeddings(
         batch_imgs.clear()
         batch_metas.clear()
 
-    for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
-        if max_samples > 0 and idx >= max_samples:
-            break
-        batch_imgs.append(img)
-        batch_metas.append(meta)
-        if len(batch_imgs) >= max(1, batch_size):
-            _flush()
-    _flush()
+    if max_samples == 0 and len(tar_paths) >= 4:
+        loader = make_torch_dataloader(
+            tar_paths,
+            batch_size=max(1, batch_size),
+            train=False,
+            size=image_size,
+            num_workers=min(8, len(tar_paths)),
+            drop_last=False,
+        )
+        seen = 0
+        for batch in loader:
+            t = batch["images"].to(device, non_blocking=(device == "cuda"))
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                ov_out = az_model.encode_overview(t)
+                h = ov_out["h_ov"].float()
+                h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+            emb_chunks.append(h.cpu().numpy().astype(np.float32))
+            lats = np.asarray(batch["lats"], dtype=np.float64)
+            lons = np.asarray(batch["lons"], dtype=np.float64)
+            gids, _, _ = assigner.assign_batch(lats, lons, list(batch["countries"]))
+            gid_chunks.append(gids.astype(np.int32))
+            lat_chunks.append(lats.astype(np.float32))
+            lon_chunks.append(lons.astype(np.float32))
+            seen += len(lats)
+            if seen % 50000 < len(lats):
+                print(f"[knn] embedded {seen} images", flush=True)
+    else:
+        for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
+            if max_samples > 0 and idx >= max_samples:
+                break
+            batch_imgs.append(img)
+            batch_metas.append(meta)
+            if len(batch_imgs) >= max(1, batch_size):
+                _flush()
+        _flush()
 
     if not emb_chunks:
         raise ValueError("No samples found in tar_paths for embedding extraction")
@@ -226,14 +253,41 @@ def _collect_eval_predictions(
         batch_imgs.clear()
         batch_metas.clear()
 
-    for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
-        if max_samples > 0 and idx >= max_samples:
-            break
-        batch_imgs.append(img)
-        batch_metas.append(meta)
-        if len(batch_imgs) >= max(1, batch_size):
-            _flush()
-    _flush()
+    if max_samples == 0 and len(tar_paths) >= 4:
+        loader = make_torch_dataloader(
+            tar_paths,
+            batch_size=max(1, batch_size),
+            train=False,
+            size=image_size,
+            num_workers=min(8, len(tar_paths)),
+            drop_last=False,
+        )
+        seen = 0
+        for batch in loader:
+            t = batch["images"].to(device, non_blocking=(device == "cuda"))
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                ov_out = az_model.encode_overview(t)
+                h = ov_out["h_ov"].float()
+                h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+            emb_chunks.append(h.cpu().numpy().astype(np.float32))
+            lats = np.asarray(batch["lats"], dtype=np.float64)
+            lons = np.asarray(batch["lons"], dtype=np.float64)
+            gids, _, _ = assigner.assign_batch(lats, lons, list(batch["countries"]))
+            gid_chunks.append(gids.astype(np.int32))
+            lat_chunks.append(lats.astype(np.float32))
+            lon_chunks.append(lons.astype(np.float32))
+            seen += len(lats)
+            if seen % 50000 < len(lats):
+                print(f"[knn] embedded {seen} images", flush=True)
+    else:
+        for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
+            if max_samples > 0 and idx >= max_samples:
+                break
+            batch_imgs.append(img)
+            batch_metas.append(meta)
+            if len(batch_imgs) >= max(1, batch_size):
+                _flush()
+        _flush()
 
     return (
         np.concatenate(embs_all, axis=0),
