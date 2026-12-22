@@ -249,6 +249,8 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
     az_model, ckpt_base = load_active_zoom_checkpoint(
         args.checkpoint, device=device, image_size=args.image_size, az_config=az_cfg_req
     )
+    if hasattr(az_model.instinct.backbone, "set_grad_checkpointing"):
+        az_model.instinct.backbone.set_grad_checkpointing(False)
     if args.num_zoom_turns > 1 and az_model.az_config.num_zoom_turns != args.num_zoom_turns:
         az_model.az_config.num_zoom_turns = args.num_zoom_turns
     has_crop_lora = len(az_model.crop_lora_parameters()) > 0
