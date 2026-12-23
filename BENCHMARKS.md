@@ -105,6 +105,37 @@ Added TF32 + `cudnn.benchmark` + fused `AdamW`, `--no-grad-checkpointing` (`60.2
   - Round 5: `TR` (Emet, Kütahya Province) — `39.8 km` (**4,901.48**)
 - **Live GCP Billing Snapshot (Phase 2F End):** `CA$295.02` used / `CA$132.20` remaining (`0` VMs / `0` disks).
 
+## Phase 2G: Empirical Weakness Audit + OHEM (`alpha=3.0`) + `550k` Weakness-Targeted Epoch 3
+
+Audited `instinct_gsv_2m_pro` across all `5,998` combined val images (`acw_val_2998` + `world_gsv_val_3000`), packed `550,000` fresh weakness-targeted GSV training images (`100%` keep on weak/rare/high-km countries, `12%` anti-forgetting replay on easy countries, `0` panoid overlap, `>= 1.0004 km` from val), and trained 1 OHEM (`--hard-mining-alpha 3.0`) epoch (`4,284` steps, `60.24 imgs/sec`).
+
+| Split | Phase 2F Mean / 5k | Phase 2G Mean / 5k | Phase 2G Est. / 25k | Phase 2G Country | Phase 2G Median km |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `acw_val_2998` (`2,998`) | 4,447.45 | 4,439.96 (`-7.49`) | 22,199.80 | 88.56% (`92.93%` top-5) | **108.19 km** (`62.40 km` top-5) |
+| `world_gsv_val_3000` (`3,000`) | 4,406.63 | **4,408.73** (`+2.10`) | **22,043.65** | **92.00%** | **125.72 km** |
+| `OSV-5M test_5000` (`5,000`) | 3,403.49 | 3,362.88 | 16,814.40 | 54.72% | 344.06 km |
+
+**Before vs After on Worst Countries (`weakness_audit_p2f.json` → `weakness_audit_p2g.json`):**
+
+| Country | Samples | P2F Score → P2G Score | Delta | P2F Acc → P2G Acc | P2F Mean km → P2G Mean km |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `IT` (Italy) | 99 | 4,186.5 → **4,457.7** | **+271.2** | 72.7% → **76.8%** | 655 km → **333 km** |
+| `AE` (UAE) | 18 | 4,185.9 → **4,317.9** | **+132.0** | 61.1% → **72.2%** | 1,745 km → **1,228 km** |
+| `CR` (Costa Rica) | 13 | 4,115.5 → **4,214.8** | **+99.3** | 53.8% → **76.9%** | 1,265 km → **1,220 km** |
+| `ID` (Indonesia) | 155 | 3,870.5 → **3,967.6** | **+97.1** | 91.6% → **93.5%** | 782 km → **634 km** |
+| `BE` (Belgium) | 22 | 4,191.1 → **4,253.7** | **+62.6** | 59.1% → 59.1% | 727 km → **681 km** |
+| `MX` (Mexico) | 158 | 4,222.2 → **4,266.4** | **+44.2** | 92.4% → 91.8% | 617 km → 690 km |
+| `BR` (Brazil) | 343 | 4,167.2 → **4,204.9** | **+37.7** | 97.4% → **97.7%** | 540 km → 563 km |
+
+**Live 5-Round Google Street View (`openguessr.com`, `Singleplayer · World · NMPZ`):**
+- **Phase 2G `instinct_gsv_weakness_pro` (`checkpoints/instinct_gsv_weakness_pro/best.pt`):** **`24,428.44 / 25,000`** (`4,885.69 / 5,000` mean, **`25.5 km` median**, **5/5 exact countries**, **4/5 exact cities**, all 5 rounds `< 140 km`):
+  - Round 1: `IN` (Darjeeling, West Bengal) — `39.6 km` (**4,901.97**)
+  - Round 2: `AU` (Melbourne, Victoria) — `25.5 km` (**4,936.65**)
+  - Round 3: `SE` (Sollentuna, Stockholm) — `19.8 km` (**4,950.74**)
+  - Round 4: `MY` (Johor, Malaysia) — `137.1 km` (**4,668.73**)
+  - Round 5: `TR` (Ankara, Turkey) — `11.9 km` (**4,970.34**)
+- **Live GCP Billing Snapshot (Phase 2G End):** `CA$308.49` used / `CA$118.73` remaining (`0` VMs / `0` disks).
+
 ## Key Engineering Takeaways
 
 1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).
