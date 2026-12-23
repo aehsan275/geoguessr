@@ -8,7 +8,7 @@ import numpy as np
 
 from data.dataset import make_torch_dataloader
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
-from infra.gcs import download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
+from infra.gcs import AsyncGCSUploader, download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
 from instinct.active_zoom import expected_geoguessr_score_loss
 from instinct.geo_targets import GeocellAssigner, build_haversine_soft_targets, load_geocell_table
 from instinct.infer_candidates import evaluate_model_on_tar
@@ -151,6 +151,7 @@ def train(args: argparse.Namespace) -> dict:
     if device == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
         torch.cuda.reset_peak_memory_stats()
 
     table = load_geocell_table(args.geocells)
@@ -182,9 +183,11 @@ def train(args: argparse.Namespace) -> dict:
         if args.total_steps > 0
         else estimate_total_steps(len(train_shards), args.epochs, args.batch_size, args.grad_accum, args.max_steps)
     )
-    optimizer = torch.optim.AdamW(
-        model.parameter_groups(args.backbone_lr, args.head_lr, args.weight_decay)
-    )
+    param_groups = model.parameter_groups(args.backbone_lr, args.head_lr, args.weight_decay)
+    try:
+        optimizer = torch.optim.AdamW(param_groups, fused=(device == "cuda"))
+    except TypeError:
+        optimizer = torch.optim.AdamW(param_groups)
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lr_lambda=lambda s: cosine_lr_multiplier(s, args.warmup_steps, total_steps)
     )
@@ -237,6 +240,7 @@ def train(args: argparse.Namespace) -> dict:
         torch.save(payload, path)
 
     eval_upload_s = 0.0
+    uploader = AsyncGCSUploader()
 
     def _run_eval(epoch_idx: int) -> dict | None:
         nonlocal best_val_score, eval_upload_s
@@ -252,13 +256,14 @@ def train(args: argparse.Namespace) -> dict:
             device=device,
         )
         append_jsonl(log_path, {"event": "val", "epoch": epoch_idx, "step": global_step, **metrics})
+        uploader.wait_all()
         _save_ckpt(latest_path, epoch_idx, include_optimizer=True)
-        sync_file_to_gcs(latest_path, args.gcs_out)
+        uploader.submit(latest_path, args.gcs_out)
         if metrics["mean_score_5000"] > best_val_score:
             best_val_score = metrics["mean_score_5000"]
             _save_ckpt(best_path, epoch_idx, include_optimizer=False)
-            sync_file_to_gcs(best_path, args.gcs_out)
-        sync_file_to_gcs(log_path, args.gcs_out)
+            uploader.submit(best_path, args.gcs_out)
+        uploader.submit(log_path, args.gcs_out)
         eval_upload_s += time.perf_counter() - ev_t0
         return metrics
 
@@ -271,6 +276,7 @@ def train(args: argparse.Namespace) -> dict:
     current_epoch = start_epoch
 
     def _on_abort() -> None:
+        uploader.wait_all()
         _save_ckpt(latest_path, current_epoch, include_optimizer=True)
         append_jsonl(log_path, {"event": "budget_abort", "epoch": current_epoch, "step": global_step})
         sync_file_to_gcs(latest_path, args.gcs_out)
@@ -375,6 +381,8 @@ def train(args: argparse.Namespace) -> dict:
     except BudgetExceededError as exc:
         aborted_for_budget = True
         print(f"ABORTED TRAINING: {exc}")
+    finally:
+        uploader.close()
 
     elapsed = max(1e-6, (time.perf_counter() - train_t0) - eval_upload_s)
     peak_vram_gb = round(torch.cuda.max_memory_allocated() / (1024**3), 3) if device == "cuda" else 0.0

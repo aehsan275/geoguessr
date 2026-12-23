@@ -84,6 +84,27 @@ Trained on `1.2M` mixed GSV (`600k` `world-streetview-500k` + `600k` `streetview
   - Round 5: `LK → IN` (Kerala coast) — `580.3 km` (**3,740.76**)
 - **Live GCP Billing Snapshot (Phase 2E End):** `CA$256.62` used / `CA$170.60` remaining (`0` VMs / `0` disks).
 
+## Phase 2F: Zero-Cost Speedups + Hard-Weighted `~1.9M` GSV Epoch 2 + Active-Zoom V2
+
+Added TF32 + `cudnn.benchmark` + fused `AdamW`, `--no-grad-checkpointing` (`60.2 imgs/sec`, `+35%` throughput), `AsyncGCSUploader` + `upload_files_batch`, GRPO `(bi, aid)` crop deduplication, `--hard-conf-threshold 0.65`, and `691,078` fresh unused GSV shards prioritizing Southern Hemisphere & rare ACW countries (`0` panoid overlap, `>= 1.0004 km` from val).
+
+| Variant | `acw_val_2998` Mean / 5k | `acw_val_2998` Est. / 25k | `acw_val_2998` Country | `world_gsv_val_3000` Mean / 5k | `world_gsv_val_3000` Est. / 25k | `world_gsv_val_3000` Country | `test_5000` Mean / 5k |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Stage 1 `instinct_gsv_2m_pro` (`6,613` steps)** | **4,447.45** | **22,237.26** | **88.99%** (`92.56%` top-5) | 4,406.63 | 22,033.13 | **91.90%** (`94.97%` top-5) | 3,403.49 |
+| 2-Turn Active-Zoom V2 (`overview`) | **4,447.97** | **22,239.85** | **89.06%** (`92.53%` top-5) | 4,408.03 | 22,040.13 | **91.93%** (`94.90%` top-5) | 3,405.90 |
+| **2-Turn Active-Zoom V2 (`policy`)** | 4,447.61 | 22,238.04 | 86.59% (`92.16%` top-5) | **4,416.50** | **22,082.49** | 90.70% (`94.60%` top-5) | **3,494.28** (`+88.38`) |
+
+*(Medians: `acw_val_2998` `108.64 km` / `63.35 km` top-5 min; `world_gsv_val_3000` `126.48 km` policy, `360.99 km` mean.)*
+
+**Live 5-Round Google Street View (`openguessr.com`, `Singleplayer · World · NMPZ`):**
+- **Phase 2F Active-Zoom V2 (`checkpoints/active_zoom_gsv_pro/best.pt`):** **`23,562.44 / 25,000`** (`4,712.49 / 5,000` mean, **`67.9 km` median**, `+2,532.98 pts` vs Phase 2E, all 5 rounds `< 280 km`):
+  - Round 1: `US` (Dover, Delaware) — `67.9 km` (**4,833.10**)
+  - Round 2: `PA` (La Chorrera, Panama) — `59.6 km` (**4,853.20**)
+  - Round 3: `BG → MK` (Skopje, North Macedonia) — `156.0 km` (**4,624.82**)
+  - Round 4: `ES` (Lanzarote, Canary Islands) — `278.6 km` (**4,349.83**)
+  - Round 5: `TR` (Emet, Kütahya Province) — `39.8 km` (**4,901.48**)
+- **Live GCP Billing Snapshot (Phase 2F End):** `CA$295.02` used / `CA$132.20` remaining (`0` VMs / `0` disks).
+
 ## Key Engineering Takeaways
 
 1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).

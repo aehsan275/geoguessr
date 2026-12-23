@@ -19,9 +19,10 @@ def blend_knn_logits(
     num_geocells: int,
     beta: float = 0.5,
     tau_sim: float = 0.05,
+    temp: float = 1.0,
 ) -> np.ndarray:
-    """Blend model log-probabilities with kernel-weighted kNN geocell log-probabilities."""
-    logits_f = np.asarray(model_logits, dtype=np.float64)
+    """Blend temperature-calibrated model log-probabilities with kernel-weighted kNN log-probabilities."""
+    logits_f = np.asarray(model_logits, dtype=np.float64) / max(1e-6, float(temp))
     shifted = logits_f - logits_f.max(axis=1, keepdims=True)
     log_p_model = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
     if beta <= 0.0:
@@ -85,41 +86,14 @@ def extract_overview_embeddings(
         batch_imgs.clear()
         batch_metas.clear()
 
-    if max_samples == 0 and len(tar_paths) >= 4:
-        loader = make_torch_dataloader(
-            tar_paths,
-            batch_size=max(1, batch_size),
-            train=False,
-            size=image_size,
-            num_workers=min(8, len(tar_paths)),
-            drop_last=False,
-        )
-        seen = 0
-        for batch in loader:
-            t = batch["images"].to(device, non_blocking=(device == "cuda"))
-            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                ov_out = az_model.encode_overview(t)
-                h = ov_out["h_ov"].float()
-                h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-            emb_chunks.append(h.cpu().numpy().astype(np.float32))
-            lats = np.asarray(batch["lats"], dtype=np.float64)
-            lons = np.asarray(batch["lons"], dtype=np.float64)
-            gids, _, _ = assigner.assign_batch(lats, lons, list(batch["countries"]))
-            gid_chunks.append(gids.astype(np.int32))
-            lat_chunks.append(lats.astype(np.float32))
-            lon_chunks.append(lons.astype(np.float32))
-            seen += len(lats)
-            if seen % 50000 < len(lats):
-                print(f"[knn] embedded {seen} images", flush=True)
-    else:
-        for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
-            if max_samples > 0 and idx >= max_samples:
-                break
-            batch_imgs.append(img)
-            batch_metas.append(meta)
-            if len(batch_imgs) >= max(1, batch_size):
-                _flush()
-        _flush()
+    for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
+        if max_samples > 0 and idx >= max_samples:
+            break
+        batch_imgs.append(img)
+        batch_metas.append(meta)
+        if len(batch_imgs) >= max(1, batch_size):
+            _flush()
+    _flush()
 
     if not emb_chunks:
         raise ValueError("No samples found in tar_paths for embedding extraction")
@@ -253,41 +227,14 @@ def _collect_eval_predictions(
         batch_imgs.clear()
         batch_metas.clear()
 
-    if max_samples == 0 and len(tar_paths) >= 4:
-        loader = make_torch_dataloader(
-            tar_paths,
-            batch_size=max(1, batch_size),
-            train=False,
-            size=image_size,
-            num_workers=min(8, len(tar_paths)),
-            drop_last=False,
-        )
-        seen = 0
-        for batch in loader:
-            t = batch["images"].to(device, non_blocking=(device == "cuda"))
-            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                ov_out = az_model.encode_overview(t)
-                h = ov_out["h_ov"].float()
-                h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-            emb_chunks.append(h.cpu().numpy().astype(np.float32))
-            lats = np.asarray(batch["lats"], dtype=np.float64)
-            lons = np.asarray(batch["lons"], dtype=np.float64)
-            gids, _, _ = assigner.assign_batch(lats, lons, list(batch["countries"]))
-            gid_chunks.append(gids.astype(np.int32))
-            lat_chunks.append(lats.astype(np.float32))
-            lon_chunks.append(lons.astype(np.float32))
-            seen += len(lats)
-            if seen % 50000 < len(lats):
-                print(f"[knn] embedded {seen} images", flush=True)
-    else:
-        for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
-            if max_samples > 0 and idx >= max_samples:
-                break
-            batch_imgs.append(img)
-            batch_metas.append(meta)
-            if len(batch_imgs) >= max(1, batch_size):
-                _flush()
-        _flush()
+    for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
+        if max_samples > 0 and idx >= max_samples:
+            break
+        batch_imgs.append(img)
+        batch_metas.append(meta)
+        if len(batch_imgs) >= max(1, batch_size):
+            _flush()
+    _flush()
 
     return (
         np.concatenate(embs_all, axis=0),
@@ -307,6 +254,10 @@ def _score_blended(
     beta: float,
     tau_sim: float,
     top_k: int,
+    temp: float = 1.0,
+    alpha_coord: float = 0.0,
+    nbr_lats: np.ndarray | None = None,
+    nbr_lons: np.ndarray | None = None,
 ) -> dict:
     blended_logp = blend_knn_logits(
         logits,
@@ -315,12 +266,40 @@ def _score_blended(
         num_geocells=table.num_geocells,
         beta=beta,
         tau_sim=tau_sim,
+        temp=temp,
     )
     probs = np.exp(blended_logp)
     probs /= np.maximum(probs.sum(axis=1, keepdims=True), 1e-12)
     decoded = decode_predictions(probs, offsets, table, top_k=5)
+
+    use_coord_refine = alpha_coord > 0.0 and nbr_lats is not None and nbr_lons is not None
+    if use_coord_refine:
+        from common.geo import latlon_to_xyz, xyz_to_latlon
+
+        s_sub = np.asarray(sims[:, :top_k], dtype=np.float64)
+        tau = max(1e-6, float(tau_sim))
+        w_sub = np.exp((s_sub - s_sub.max(axis=1, keepdims=True)) / tau)
+        g_sub = np.asarray(nbr_gids[:, :top_k], dtype=np.int64)
+        lat_sub = np.asarray(nbr_lats[:, :top_k], dtype=np.float64)
+        lon_sub = np.asarray(nbr_lons[:, :top_k], dtype=np.float64)
+
     preds = []
-    for pred, meta in zip(decoded, metas):
+    for bi, (pred, meta) in enumerate(zip(decoded, metas)):
+        if use_coord_refine:
+            mask = g_sub[bi] == int(pred["pred_geocell_id"])
+            if mask.any():
+                wm = w_sub[bi, mask]
+                wm = wm / np.maximum(wm.sum(), 1e-12)
+                nx, ny, nz = latlon_to_xyz(lat_sub[bi, mask], lon_sub[bi, mask])
+                kx, ky, kz = float((wm * nx).sum()), float((wm * ny).sum()), float((wm * nz).sum())
+                px, py, pz = latlon_to_xyz(float(pred["pred_lat"]), float(pred["pred_lon"]))
+                bx = (1.0 - float(alpha_coord)) * float(px) + float(alpha_coord) * kx
+                by = (1.0 - float(alpha_coord)) * float(py) + float(alpha_coord) * ky
+                bz = (1.0 - float(alpha_coord)) * float(pz) + float(alpha_coord) * kz
+                rlat, rlon = xyz_to_latlon(bx, by, bz)
+                pred["pred_lat"] = round(float(rlat), 5)
+                pred["pred_lon"] = round(float(rlon), 5)
+
         d_km = haversine_km(pred["pred_lat"], pred["pred_lon"], float(meta["latitude"]), float(meta["longitude"]))
         pred["id"] = str(meta["id"])
         pred["distance_km"] = round(d_km, 2)
@@ -343,8 +322,10 @@ def tune_and_eval_knn(
     batch_size: int = 32,
     device: str = "cuda",
     image_size: int = SIGLIP_IMAGE_SIZE,
+    meta_lats: np.ndarray | None = None,
+    meta_lons: np.ndarray | None = None,
 ) -> dict:
-    """Tune `(beta, tau_sim, top_k)` strictly on `val_tar` and evaluate once on `test_tar`."""
+    """Tune `(beta, tau_sim, top_k, temp, alpha_coord)` strictly on `val_tar` and evaluate once on `test_tar`."""
     if hasattr(index, "nprobe"):
         index.nprobe = int(nprobe)
 
@@ -357,24 +338,47 @@ def tune_and_eval_knn(
     )
     val_sims, val_idx = index.search(np.ascontiguousarray(val_embs, dtype=np.float32), 64)
     val_nbr_gids = meta_gids[val_idx]
+    val_nbr_lats = meta_lats[val_idx] if meta_lats is not None else None
+    val_nbr_lons = meta_lons[val_idx] if meta_lons is not None else None
 
-    best_cfg = {"beta": 0.0, "tau_sim": 0.05, "top_k": 32}
+    best_cfg = {"beta": 0.0, "tau_sim": 0.05, "top_k": 32, "temp": 1.0, "alpha_coord": 0.0}
     best_val_score = -1.0
-    for top_k in (16, 32, 64):
-        for tau_sim in (0.03, 0.05, 0.10):
-            for beta in (0.0, 0.25, 0.5, 0.75, 1.0):
-                m = _score_blended(val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table, beta, tau_sim, top_k)
-                if m["mean_score_5000"] > best_val_score:
-                    best_val_score = m["mean_score_5000"]
-                    best_cfg = {"beta": beta, "tau_sim": tau_sim, "top_k": top_k}
+    for temp in (0.85, 1.0, 1.15):
+        for top_k in (16, 32, 64):
+            for tau_sim in (0.03, 0.05, 0.10):
+                for beta in (0.0, 0.25, 0.5, 0.75, 1.0):
+                    m = _score_blended(
+                        val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table,
+                        beta, tau_sim, top_k, temp=temp,
+                    )
+                    if m["mean_score_5000"] > best_val_score:
+                        best_val_score = m["mean_score_5000"]
+                        best_cfg = {"beta": beta, "tau_sim": tau_sim, "top_k": top_k, "temp": temp, "alpha_coord": 0.0}
+
+    if val_nbr_lats is not None and val_nbr_lons is not None:
+        for alpha_coord in (0.0, 0.25, 0.5):
+            m = _score_blended(
+                val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table,
+                best_cfg["beta"], best_cfg["tau_sim"], best_cfg["top_k"], temp=best_cfg["temp"],
+                alpha_coord=alpha_coord, nbr_lats=val_nbr_lats, nbr_lons=val_nbr_lons,
+            )
+            if m["mean_score_5000"] > best_val_score:
+                best_val_score = m["mean_score_5000"]
+                best_cfg = {**best_cfg, "alpha_coord": alpha_coord}
 
     report: dict = {
         "best_knn_cfg": best_cfg,
         "val": {
             "overview": _score_blended(val_ov_logits, val_ov_offs, val_sims, val_nbr_gids, val_metas, table, 0.0, 0.05, 32),
-            "overview_knn": _score_blended(val_ov_logits, val_ov_offs, val_sims, val_nbr_gids, val_metas, table, **best_cfg),
+            "overview_knn": _score_blended(
+                val_ov_logits, val_ov_offs, val_sims, val_nbr_gids, val_metas, table,
+                nbr_lats=val_nbr_lats, nbr_lons=val_nbr_lons, **best_cfg,
+            ),
             "policy": _score_blended(val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table, 0.0, 0.05, 32),
-            "policy_knn": _score_blended(val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table, **best_cfg),
+            "policy_knn": _score_blended(
+                val_pol_logits, val_pol_offs, val_sims, val_nbr_gids, val_metas, table,
+                nbr_lats=val_nbr_lats, nbr_lons=val_nbr_lons, **best_cfg,
+            ),
         },
     }
 
@@ -388,11 +392,19 @@ def tune_and_eval_knn(
         )
         t_sims, t_idx = index.search(np.ascontiguousarray(t_embs, dtype=np.float32), 64)
         t_nbr_gids = meta_gids[t_idx]
+        t_nbr_lats = meta_lats[t_idx] if meta_lats is not None else None
+        t_nbr_lons = meta_lons[t_idx] if meta_lons is not None else None
         report["test"] = {
             "overview": _score_blended(t_ov_logits, t_ov_offs, t_sims, t_nbr_gids, t_metas, table, 0.0, 0.05, 32),
-            "overview_knn": _score_blended(t_ov_logits, t_ov_offs, t_sims, t_nbr_gids, t_metas, table, **best_cfg),
+            "overview_knn": _score_blended(
+                t_ov_logits, t_ov_offs, t_sims, t_nbr_gids, t_metas, table,
+                nbr_lats=t_nbr_lats, nbr_lons=t_nbr_lons, **best_cfg,
+            ),
             "policy": _score_blended(t_pol_logits, t_pol_offs, t_sims, t_nbr_gids, t_metas, table, 0.0, 0.05, 32),
-            "policy_knn": _score_blended(t_pol_logits, t_pol_offs, t_sims, t_nbr_gids, t_metas, table, **best_cfg),
+            "policy_knn": _score_blended(
+                t_pol_logits, t_pol_offs, t_sims, t_nbr_gids, t_metas, table,
+                nbr_lats=t_nbr_lats, nbr_lons=t_nbr_lons, **best_cfg,
+            ),
         }
 
     return report
@@ -432,10 +444,12 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "build":
         tar_paths = []
+        patterns = [p.strip() for p in args.shard_glob.split(",") if p.strip()]
         for sdir in [args.shards_dir, *list(args.extra_shards_dir)]:
-            tar_paths.extend(sorted(sdir.glob(args.shard_glob)))
+            for pat in patterns:
+                tar_paths.extend(sdir.glob(pat))
         embs, gids, lats, lons = extract_overview_embeddings(
-            az_model, sorted(tar_paths), table, batch_size=args.batch_size, device=device
+            az_model, sorted(set(tar_paths)), table, batch_size=args.batch_size, device=device
         )
         faiss_path, meta_path = build_faiss_index(
             embs, gids, lats, lons, args.out_dir, factory_str=args.factory
@@ -447,7 +461,16 @@ def main(argv: list[str] | None = None) -> None:
         index = faiss.read_index(str(args.index_dir / "knn_2m5.faiss"))
         meta = np.load(args.index_dir / "knn_2m5_meta.npz")
         report = tune_and_eval_knn(
-            az_model, index, meta["geocell_id"], table, args.val_tar, args.test_tar, batch_size=args.batch_size, device=device
+            az_model,
+            index,
+            meta["geocell_id"],
+            table,
+            args.val_tar,
+            args.test_tar,
+            batch_size=args.batch_size,
+            device=device,
+            meta_lats=meta["lat"] if "lat" in meta else None,
+            meta_lons=meta["lon"] if "lon" in meta else None,
         )
         if args.out_metrics is not None:
             args.out_metrics.parent.mkdir(parents=True, exist_ok=True)

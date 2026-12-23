@@ -1,0 +1,34 @@
+{
+  "mode": "extra-hard",
+  "common_keep_prob": 0.4,
+  "world_repo": "josefbednar/world-streetview-500k",
+  "acw_repo": "josefbednar/streetview-acw-300k",
+  "geocells_path": "data/splits/geocells_12k.parquet",
+  "val_counts": {
+    "world_gsv": 3000,
+    "acw_gsv": 2998
+  },
+  "train_counts": {
+    "world_gsv": 400000,
+    "acw_gsv": 291078
+  },
+  "train_total": 691078,
+  "oof_counts": {
+    "world_gsv": 0,
+    "acw_gsv": 0
+  },
+  "oof_total": 0,
+  "unique_val_panoids": 5998,
+  "unique_train_panoids": 226742,
+  "unique_oof_panoids": 0,
+  "panoid_overlap_train_val": 0,
+  "panoid_overlap_train_oof": 0,
+  "panoid_overlap_oof_val": 0,
+  "dropped_panoid_total": 76,
+  "dropped_spatial_total": 3084,
+  "min_val_km_threshold": 1.0,
+  "min_val_km_verified": 1.0004,
+  "num_train_shards": 64,
+  "num_oof_shards": 0,
+  "elapsed_s": 2313.63
+}

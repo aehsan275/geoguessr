@@ -153,3 +153,17 @@ def test_pack_gsv_splits_end_to_end_with_mocked_hf(tmp_path: Path, monkeypatch) 
     batch = next(iter(loader))
     assert batch["images"].shape == (1, 3, 384, 384)
     assert batch["geocell_ids"].tolist() == [0]
+
+
+def test_filter_hard_priority_rows():
+    import numpy as np
+    from data.pack_gsv import filter_hard_priority_rows
+
+    df = pd.DataFrame(
+        {
+            "country_code": ["AR", "ZA", "FR", "DE", "US", "ES", "LK", "JP"],
+            "panoid": [f"p{i}" for i in range(8)],
+        }
+    )
+    kept = filter_hard_priority_rows(df, common_keep_prob=0.0, rng=np.random.default_rng(7))
+    assert kept["country_code"].tolist() == ["AR", "ZA", "LK"]

@@ -1,3 +1,4 @@
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,45 @@ def upload_file(local_path: Path, gcs_dir: str | None) -> None:
         return
     dest = f"{gcs_dir.rstrip('/')}/{local_path.name}"
     subprocess.run([gcloud_bin(), "storage", "cp", str(local_path), dest], check=True)
+
+
+def upload_files_batch(local_paths: list[Path], gcs_dir: str | None, unlink: bool = False) -> int:
+    """Upload multiple existing files in one `gcloud storage cp` call and optionally unlink them."""
+    if not gcs_dir:
+        return 0
+    existing = [p for p in local_paths if p.exists()]
+    if not existing:
+        return 0
+    dest = f"{gcs_dir.rstrip('/')}/"
+    subprocess.run([gcloud_bin(), "storage", "cp", *[str(p) for p in existing], dest], check=True)
+    if unlink:
+        for p in existing:
+            p.unlink(missing_ok=True)
+    return len(existing)
+
+
+class AsyncGCSUploader:
+    """Background single-worker GCS uploader so GPU training never stalls on checkpoint sync."""
+
+    def __init__(self) -> None:
+        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._futures: list[Future] = []
+
+    def submit(self, local_path: Path, gcs_dir: str | None) -> None:
+        if not gcs_dir or not local_path.exists():
+            return
+        self._futures.append(self._pool.submit(upload_file, local_path, gcs_dir))
+
+    def wait_all(self) -> None:
+        for fut in self._futures:
+            fut.result()
+        self._futures.clear()
+
+    def close(self) -> None:
+        try:
+            self.wait_all()
+        finally:
+            self._pool.shutdown(wait=True)
 
 
 def download_file(gcs_dir: str | None, filename: str, local_path: Path) -> bool:

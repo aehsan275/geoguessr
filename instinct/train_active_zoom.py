@@ -179,7 +179,34 @@ def _configure_trainable_params(az_model, stage: str, lr: float, unfreeze_top_bl
         raise ValueError(f"Unknown stage: {stage}")
 
     params = [p for p in az_model.parameters() if p.requires_grad]
-    return torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
+    use_fused = any(p.is_cuda for p in params)
+    try:
+        return torch.optim.AdamW(params, lr=lr, weight_decay=1e-4, fused=use_fused)
+    except TypeError:
+        return torch.optim.AdamW(params, lr=lr, weight_decay=1e-4)
+
+
+def _encode_deduped_crops(az_model, batch_imgs, items: list[tuple[int, int, int]], image_size: int, device: str, use_bf16: bool):
+    """Deduplicate `(bi, aid)` crop pairs before ViT encoding, then scatter back to `items` order."""
+    import torch
+
+    unique_keys: dict[tuple[int, int], int] = {}
+    unique_imgs = []
+    scatter_idx = []
+    for bi, _gi, aid in items:
+        key = (bi, aid)
+        uidx = unique_keys.get(key)
+        if uidx is None:
+            uidx = len(unique_imgs)
+            unique_keys[key] = uidx
+            unique_imgs.append(transform_image(crop_native_resolution(batch_imgs[bi], ZOOM_ACTION_GRID[aid]), train=False, size=image_size))
+        scatter_idx.append(uidx)
+
+    zcrop_t = torch.from_numpy(np.stack(unique_imgs, axis=0)).to(device)
+    with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+        zh_unique = az_model.encode_crop(zcrop_t)
+    idx_t = torch.tensor(scatter_idx, dtype=torch.long, device=device)
+    return zh_unique[idx_t]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -205,6 +232,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--zoom-cost", type=float, default=0.0)
     parser.add_argument("--entropy-coef", type=float, default=0.03)
     parser.add_argument("--clip-eps", type=float, default=0.2)
+    parser.add_argument("--hard-conf-threshold", type=float, default=0.0)
     parser.add_argument("--eval-every", type=int, default=400)
     parser.add_argument("--val-max-samples", type=int, default=0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -223,6 +251,10 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
     use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    if device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
     watchdog = BudgetWatchdog(
         hourly_usd=args.hourly_usd,
         prior_spend_cad=args.prior_spend_cad,
@@ -396,36 +428,39 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
                     ov_probs = torch.softmax(ov_out["geocell_logits"].float(), dim=-1).cpu().numpy()
                     ov_offsets = ov_out["offsets"].float().cpu().numpy()
+                    ov_top_prob = ov_probs.max(axis=1)
+                    hard_thresh = float(getattr(args, "hard_conf_threshold", 0.0))
+                    confident_mask = (hard_thresh > 0.0) & (ov_top_prob >= hard_thresh)
                     ov_dec = decode_predictions(ov_probs, ov_offsets, table, top_k=1)
                     ov_scores = [
                         float(geoguessr_score(haversine_km(d["pred_lat"], d["pred_lon"], float(m["latitude"]), float(m["longitude"]))))
                         for d, m in zip(ov_dec, batch_metas)
                     ]
 
-                    flat_zoom_items = []
-                    for bi, im in enumerate(batch_imgs):
+                    flat_zoom_items: list[tuple[int, int, int]] = []
+                    for bi in range(len(batch_imgs)):
+                        if bool(confident_mask[bi]):
+                            continue
                         for gi in range(args.group_size):
                             aid = int(g_actions[bi, gi].item())
                             if aid != 0:
-                                box = ZOOM_ACTION_GRID[aid]
-                                flat_zoom_items.append((bi, gi, aid, transform_image(crop_native_resolution(im, box), train=False, size=args.image_size)))
+                                flat_zoom_items.append((bi, gi, aid))
 
                     rollout_scores = [[ov_scores[bi] for _ in range(args.group_size)] for bi in range(len(batch_imgs))]
                     best_zoom_per_img = {}
                     state1_h = ov_out["h_ov"].detach().unsqueeze(1).expand(-1, args.group_size, -1).clone()
                     state1_logits = ov_out["geocell_logits"].detach().unsqueeze(1).expand(-1, args.group_size, -1).clone()
                     if flat_zoom_items:
-                        zcrop_t = torch.from_numpy(np.stack([x[3] for x in flat_zoom_items], axis=0)).to(device)
                         zcoord_t = torch.tensor([action_to_box_coords(x[2]) for x in flat_zoom_items], dtype=torch.float32, device=device)
                         zmask_t = torch.ones(len(flat_zoom_items), dtype=torch.float32, device=device)
                         zh_ov = ov_out["h_ov"][[x[0] for x in flat_zoom_items]].detach()
+                        zh_crop = _encode_deduped_crops(az_model, batch_imgs, flat_zoom_items, args.image_size, device, use_bf16)
                         with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                            zh_crop = az_model.encode_crop(zcrop_t)
                             zfused = az_model.fuse_from_features(zh_ov, zh_crop, zcoord_t, zmask_t)
                         zprobs = torch.softmax(zfused["geocell_logits"].float(), dim=-1).cpu().numpy()
                         zoffs = zfused["offsets"].float().cpu().numpy()
                         zdec = decode_predictions(zprobs, zoffs, table, top_k=1)
-                        for idx_z, ((bi, gi, aid, _), dec) in enumerate(zip(flat_zoom_items, zdec)):
+                        for idx_z, ((bi, gi, aid), dec) in enumerate(zip(flat_zoom_items, zdec)):
                             state1_h[bi, gi] = zfused["h_fused"][idx_z].to(state1_h.dtype)
                             state1_logits[bi, gi] = zfused["geocell_logits"][idx_z].to(state1_logits.dtype)
                             m = batch_metas[bi]
@@ -447,27 +482,27 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                         g_actions2 = dist2.sample()  # [B, G]
                         old_lp2 = dist2.log_prob(g_actions2).detach()
                         t1_zoomed = g_actions != 0
-                        flat_t2_items = []
-                        for bi, im in enumerate(batch_imgs):
+                        flat_t2_items: list[tuple[int, int, int]] = []
+                        for bi in range(len(batch_imgs)):
+                            if bool(confident_mask[bi]):
+                                continue
                             for gi in range(args.group_size):
                                 if not bool(t1_zoomed[bi, gi].item()):
                                     continue
                                 aid2 = int(g_actions2[bi, gi].item())
                                 if aid2 != 0:
-                                    box2 = ZOOM_ACTION_GRID[aid2]
-                                    flat_t2_items.append((bi, gi, aid2, transform_image(crop_native_resolution(im, box2), train=False, size=args.image_size)))
+                                    flat_t2_items.append((bi, gi, aid2))
                         if flat_t2_items:
-                            zcrop2_t = torch.from_numpy(np.stack([x[3] for x in flat_t2_items], axis=0)).to(device)
                             zcoord2_t = torch.tensor([action_to_box_coords(x[2]) for x in flat_t2_items], dtype=torch.float32, device=device)
                             zmask2_t = torch.ones(len(flat_t2_items), dtype=torch.float32, device=device)
                             zh_prev2 = torch.stack([state1_h[x[0], x[1]] for x in flat_t2_items], dim=0).detach()
+                            zh_crop2 = _encode_deduped_crops(az_model, batch_imgs, flat_t2_items, args.image_size, device, use_bf16)
                             with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                                zh_crop2 = az_model.encode_crop(zcrop2_t)
                                 zfused2 = az_model.fuse_from_features(zh_prev2, zh_crop2, zcoord2_t, zmask2_t)
                             zprobs2 = torch.softmax(zfused2["geocell_logits"].float(), dim=-1).cpu().numpy()
                             zoffs2 = zfused2["offsets"].float().cpu().numpy()
                             zdec2 = decode_predictions(zprobs2, zoffs2, table, top_k=1)
-                            for idx_z, ((bi, gi, aid2, _), dec) in enumerate(zip(flat_t2_items, zdec2)):
+                            for idx_z, ((bi, gi, aid2), dec) in enumerate(zip(flat_t2_items, zdec2)):
                                 m = batch_metas[bi]
                                 sc2 = float(geoguessr_score(haversine_km(dec["pred_lat"], dec["pred_lon"], float(m["latitude"]), float(m["longitude"]))))
                                 rollout_scores[bi][gi] = sc2
@@ -476,8 +511,11 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
 
                     adv_rows, mean_rewards = [], []
                     for bi in range(len(batch_imgs)):
-                        used_z = [int(g_actions[bi, gi].item()) != 0 for gi in range(args.group_size)]
-                        rw = compute_grpo_zoom_rewards(rollout_scores[bi], [ov_scores[bi]] * args.group_size, used_z, zoom_cost=args.zoom_cost)
+                        if bool(confident_mask[bi]):
+                            rw = [1.0 if int(g_actions[bi, gi].item()) == 0 else 0.0 for gi in range(args.group_size)]
+                        else:
+                            used_z = [int(g_actions[bi, gi].item()) != 0 for gi in range(args.group_size)]
+                            rw = compute_grpo_zoom_rewards(rollout_scores[bi], [ov_scores[bi]] * args.group_size, used_z, zoom_cost=args.zoom_cost)
                         mean_rewards.append(sum(rw) / len(rw))
                         arr_rw = np.array(rw, dtype=np.float32)
                         std_rw = float(arr_rw.std())
@@ -487,7 +525,8 @@ def train_active_zoom(args: argparse.Namespace) -> dict:
                     new_lp = dist.log_prob(g_actions.transpose(0, 1)).transpose(0, 1)
                     ent_term = dist.entropy()
                     if num_turns >= 2:
-                        t1_mask_f = (g_actions != 0).float()
+                        hard_row_mask = torch.tensor([0.0 if bool(c) else 1.0 for c in confident_mask], dtype=torch.float32, device=device).unsqueeze(1)
+                        t1_mask_f = (g_actions != 0).float() * hard_row_mask
                         new_lp = new_lp + t1_mask_f * dist2.log_prob(g_actions2)
                         old_log_probs = old_log_probs + t1_mask_f * old_lp2
                         ent_term = ent_term + t1_mask_f * dist2.entropy()
