@@ -126,20 +126,33 @@ def build_instinct_loss(
             self.offset_weight = float(config.offset_loss_weight)
             self.offset_beta = float(config.offset_beta)
 
-        def forward(self, outputs: dict, geocell_targets, target_offsets):
+        def forward(self, outputs: dict, geocell_targets, target_offsets, sample_weights=None):
             log_probs = F.log_softmax(outputs["geocell_logits"].float(), dim=-1)
             nbr_idx = self.neighbor_ids[geocell_targets]
             nbr_w = self.neighbor_probs[geocell_targets]
-            geocell_loss = -(nbr_w * torch.gather(log_probs, dim=-1, index=nbr_idx)).sum(dim=-1).mean()
+            geo_vec = -(nbr_w * torch.gather(log_probs, dim=-1, index=nbr_idx)).sum(dim=-1)
 
             country_targets = self.geocell_to_country[geocell_targets]
-            country_loss = F.cross_entropy(outputs["country_logits"].float(), country_targets)
+            ctry_vec = F.cross_entropy(outputs["country_logits"].float(), country_targets, reduction="none")
 
-            offset_loss = F.smooth_l1_loss(
+            off_vec = F.smooth_l1_loss(
                 outputs["offsets"].float(),
                 target_offsets.float(),
                 beta=self.offset_beta,
-            )
+                reduction="none",
+            ).mean(dim=-1)
+
+            if sample_weights is not None:
+                w = sample_weights.float()
+                w = w / w.mean().clamp_min(1e-6)
+                geocell_loss = (w * geo_vec).mean()
+                country_loss = (w * ctry_vec).mean()
+                offset_loss = (w * off_vec).mean()
+            else:
+                geocell_loss = geo_vec.mean()
+                country_loss = ctry_vec.mean()
+                offset_loss = off_vec.mean()
+
             total = geocell_loss + self.country_weight * country_loss + self.offset_weight * offset_loss
             stats = {
                 "loss": float(total.detach()),

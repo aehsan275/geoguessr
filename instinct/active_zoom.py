@@ -40,6 +40,7 @@ def expected_geoguessr_score_loss(
     gt_lons,
     cell_xyz,
     scale_km: float = 2000.0,
+    return_per_sample: bool = False,
 ):
     """Differentiable loss 1 - E[geoguessr_score]/5000 over all geocell centroids."""
     import torch
@@ -54,7 +55,8 @@ def expected_geoguessr_score_loss(
     scores = 5000.0 * torch.exp(-dists_km / scale_km)
     probs = torch.softmax(geocell_logits.float(), dim=-1)
     expected_score = (probs * scores).sum(dim=-1)
-    return (1.0 - expected_score / 5000.0).mean()
+    per_sample = 1.0 - expected_score / 5000.0
+    return per_sample if return_per_sample else per_sample.mean()
 
 
 @dataclass
