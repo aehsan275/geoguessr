@@ -136,6 +136,27 @@ Audited `instinct_gsv_2m_pro` across all `5,998` combined val images (`acw_val_2
   - Round 5: `TR` (Ankara, Turkey) — `11.9 km` (**4,970.34**)
 - **Live GCP Billing Snapshot (Phase 2G End):** `CA$308.49` used / `CA$118.73` remaining (`0` VMs / `0` disks).
 
+## Phase 2H: Weight-Space Model Soup (`P2F + P2G`) + Final 2-Turn Active-Zoom V2
+
+Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_gsv_weakness_pro`) in weight space (`model-soup`), then trained final 2-Turn Active-Zoom V2 (`fusion-sft` 2,000 steps + deduped `grpo` 1,500 steps with `--hard-conf-threshold 0.65`) on `100k` GSV OOF.
+
+| Variant | `acw_val_2998` Mean / 5k | `acw_val_2998` Est. / 25k | `acw_val_2998` Country | `world_gsv_val_3000` Mean / 5k | `world_gsv_val_3000` Est. / 25k | `world_gsv_val_3000` Country |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Model Soup (`P2F + P2G`) Stage 1** | 4,464.06 | 22,320.32 | **89.63%** (`93.06%` top-5) | 4,426.10 | 22,130.52 | **92.27%** (`95.23%` top-5) |
+| Active-Zoom V2 (`overview`) | 4,463.75 | 22,318.74 | 89.53% (`93.20%` top-5) | 4,425.25 | 22,126.23 | 92.40% (`95.17%` top-5) |
+| **Active-Zoom V2 (`policy`, Final)** | **4,466.76** | **22,333.81** | 87.89% (`92.56%` top-5) | **4,431.52** | **22,157.58** | 91.43% (`94.80%` top-5) |
+
+*(All-time highs across both held-out GSV splits: `acw_val_2998` `105.58 km` soup / `107.12 km` policy median; `world_gsv_val_3000` `123.12 km` soup / `124.19 km` policy median, `+6.27 pts/round` policy over overview.)*
+
+**Live 5-Round Google Street View (`openguessr.com`, `Singleplayer · World · NMPZ`):**
+- **Phase 2H Final Active-Zoom V2 (`checkpoints/active_zoom_gsv_final/best.pt`):** **`22,179.74 / 25,000`** (`4,435.95 / 5,000` mean, **`76.0 km` median**, **5/5 exact countries**, **4/5 exact regions/cities**):
+  - Round 1: `GB` (South London, UK) — `25.0 km` (**4,937.89**)
+  - Round 2: `ID` (Nias Island → West Kalimantan) — `1,265.9 km` (**2,655.11**)
+  - Round 3: `MX` (Oaxaca, Mexico) — `76.0 km` (**4,813.56**)
+  - Round 4: `LS` (Maseru, Lesotho) — `8.2 km` (**4,979.54**)
+  - Round 5: `PE` (Piura, Peru) — `84.3 km` (**4,793.63**)
+- **Live GCP Billing Snapshot (Phase 2H / Training End):** `CA$327.63` used / `CA$99.59` remaining (`0` VMs / `0` disks, `CA$0.00` out-of-pocket).
+
 ## Key Engineering Takeaways
 
 1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).

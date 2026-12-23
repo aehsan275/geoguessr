@@ -1,0 +1,66 @@
+{
+  "count": 5000,
+  "modes": {
+    "overview": {
+      "count": 5000,
+      "mean_score_5000": 3411.1,
+      "mean_score_25000": 17055.52,
+      "median_km": 320.91,
+      "mean_km": 1896.08,
+      "country_acc": 0.558,
+      "recall_25km": 0.0812,
+      "recall_200km": 0.4174,
+      "recall_750km": 0.6262,
+      "top5_country_acc": 0.6302,
+      "top5_min_km_median": 162.6,
+      "contested_frac": 0.9878
+    },
+    "random_crop": {
+      "count": 5000,
+      "mean_score_5000": 3494.07,
+      "mean_score_25000": 17470.37,
+      "median_km": 274.05,
+      "mean_km": 1759.83,
+      "country_acc": 0.5848,
+      "recall_25km": 0.09,
+      "recall_200km": 0.4444,
+      "recall_750km": 0.6452,
+      "top5_country_acc": 0.6782,
+      "top5_min_km_median": 136.04,
+      "contested_frac": 0.9914
+    },
+    "salient_crop": {
+      "count": 5000,
+      "mean_score_5000": 3493.23,
+      "mean_score_25000": 17466.13,
+      "median_km": 281.81,
+      "mean_km": 1763.4,
+      "country_acc": 0.5884,
+      "recall_25km": 0.0882,
+      "recall_200km": 0.4414,
+      "recall_750km": 0.6476,
+      "top5_country_acc": 0.6792,
+      "top5_min_km_median": 135.47,
+      "contested_frac": 0.9916
+    },
+    "policy": {
+      "count": 5000,
+      "mean_score_5000": 3497.74,
+      "mean_score_25000": 17488.71,
+      "median_km": 273.93,
+      "mean_km": 1760.51,
+      "country_acc": 0.5902,
+      "recall_25km": 0.0876,
+      "recall_200km": 0.4444,
+      "recall_750km": 0.6488,
+      "top5_country_acc": 0.68,
+      "top5_min_km_median": 133.78,
+      "contested_frac": 0.9908
+    }
+  },
+  "policy_zoom_rate": 1.0,
+  "policy_turn2_zoom_rate": 1.0,
+  "policy_zoom_help_rate": 0.522,
+  "delta_policy_vs_overview": 86.64,
+  "delta_policy_vs_salient": 4.51
+}
