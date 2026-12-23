@@ -20,6 +20,7 @@ COMMANDS = {
     "export-duel-pack": "eval.export_duel_pack",
     "audit-weaknesses": "eval.audit_weaknesses",
     "predict": "serve.predict",
+    "serve": "serve.web_app",
     "budget": "infra.budget",
     "gcp": "infra.gcp_vm",
 }
