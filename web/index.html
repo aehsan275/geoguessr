@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GeoGuessr AI — Local Duel &amp; Photo Guess</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #11161d; color: #e8edf2; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; background: #18202a; border-bottom: 1px solid #2b3644; }
+    header h1 { margin: 0; font-size: 18px; }
+    .meta { font-size: 12px; color: #9fb0c3; }
+    .tabs { display: flex; gap: 8px; padding: 12px 20px; background: #151c25; border-bottom: 1px solid #2b3644; }
+    .tab-btn { padding: 8px 16px; border: 1px solid #354354; background: #1d2633; color: #d6e0eb; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: #2d6cdf; border-color: #2d6cdf; color: #fff; }
+    .container { max-width: 1280px; margin: 16px auto; padding: 0 20px; }
+    .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: start; }
+    .card { background: #18202a; border: 1px solid #2b3644; border-radius: 8px; padding: 14px; }
+    .img-box { width: 100%; height: 420px; background: #0d1117; border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .img-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .map-box { width: 100%; height: 420px; border-radius: 6px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    button.primary { padding: 9px 16px; background: #2d6cdf; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { padding: 9px 16px; background: #243040; color: #e8edf2; border: 1px solid #3a4a5e; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    .score-pill { background: #202a37; padding: 6px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; }
+    .error-banner { background: #4a1e24; border: 1px solid #b54552; color: #ffd7dc; padding: 10px 12px; border-radius: 6px; margin-top: 10px; display: none; }
+    .ok-banner { background: #183a2c; border: 1px solid #2f8f66; color: #cef5e2; padding: 10px 12px; border-radius: 6px; margin-top: 10px; display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2b3644; }
+    .hidden { display: none; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>GeoGuessr AI (Local)</h1>
+    <div id="health-info" class="meta">Loading model info...</div>
+  </header>
+
+  <div class="tabs">
+    <button id="tab-play" class="tab-btn active" onclick="switchTab('play')">Play vs AI (5 Rounds)</button>
+    <button id="tab-upload" class="tab-btn" onclick="switchTab('upload')">Upload Photo</button>
+  </div>
+
+  <div class="container">
+    <!-- PLAY VS AI -->
+    <div id="panel-play">
+      <div class="bar">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <button class="primary" onclick="startNewGame()">New 5-Round Game</button>
+          <span id="round-label" class="score-pill">Round — / 5</span>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <span id="you-score" class="score-pill">You: 0</span>
+          <span id="ai-score" class="score-pill">AI: 0</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="img-box"><img id="play-img" alt="Street View Round" /></div>
+          <div id="play-result" class="ok-banner"></div>
+        </div>
+        <div class="card">
+          <div id="play-map" class="map-box"></div>
+          <div style="display:flex; gap:10px; margin-top:12px; align-items:center;">
+            <button id="btn-submit-guess" class="primary" disabled onclick="submitPlayGuess()">Submit Guess</button>
+            <button id="btn-next-round" class="secondary hidden" onclick="nextRound()">Next Round</button>
+            <span id="pin-coords" class="meta">Click the map to place your pin.</span>
+          </div>
+          <div id="play-error" class="error-banner"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- UPLOAD PHOTO -->
+    <div id="panel-upload" class="hidden">
+      <div class="grid">
+        <div class="card">
+          <div class="bar">
+            <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewPhoto()" />
+            <button id="btn-predict-photo" class="primary" onclick="uploadAndPredict()">Validate &amp; Guess</button>
+          </div>
+          <div class="img-box"><img id="upload-preview" alt="Uploaded Photo Preview" /></div>
+          <div id="upload-error" class="error-banner"></div>
+          <div id="upload-ok" class="ok-banner"></div>
+        </div>
+        <div class="card">
+          <div id="upload-map" class="map-box"></div>
+          <table id="upload-top5" class="hidden">
+            <thead><tr><th>#</th><th>Country</th><th>Region</th><th>Coords</th><th>Confidence</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const playMap = L.map("play-map").setView([20, 0], 2);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(playMap);
+
+    const uploadMap = L.map("upload-map").setView([20, 0], 2);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(uploadMap);
+
+    let gameId = null, roundIdx = 0, numRounds = 5, pickedLatLng = null, roundSubmitted = false;
+    let playLayer = L.layerGroup().addTo(playMap);
+    let uploadLayer = L.layerGroup().addTo(uploadMap);
+
+    function switchTab(name) {
+      document.getElementById("panel-play").classList.toggle("hidden", name !== "play");
+      document.getElementById("panel-upload").classList.toggle("hidden", name !== "upload");
+      document.getElementById("tab-play").classList.toggle("active", name === "play");
+      document.getElementById("tab-upload").classList.toggle("active", name === "upload");
+      setTimeout(() => { playMap.invalidateSize(); uploadMap.invalidateSize(); }, 50);
+    }
+
+    async function loadHealth() {
+      const res = await fetch("/api/health");
+      const data = await res.json();
+      document.getElementById("health-info").textContent =
+        `Model: ${data.checkpoint} | Pool: ${data.pool_size} rounds | Device: ${data.device}`;
+    }
+
+    playMap.on("click", (e) => {
+      if (!gameId || roundSubmitted) return;
+      pickedLatLng = e.latlng.wrap();
+      playLayer.clearLayers();
+      L.circleMarker([pickedLatLng.lat, pickedLatLng.lng], { radius: 8, color: "#2d6cdf", fillOpacity: 0.9 }).addTo(playLayer);
+      document.getElementById("pin-coords").textContent = `Pin: ${pickedLatLng.lat.toFixed(4)}, ${pickedLatLng.lng.toFixed(4)}`;
+      document.getElementById("btn-submit-guess").disabled = false;
+    });
+
+    async function startNewGame() {
+      document.getElementById("play-error").style.display = "none";
+      const res = await fetch("/api/game/new", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById("play-error").textContent = data.error || "Failed to start game";
+        document.getElementById("play-error").style.display = "block";
+        return;
+      }
+      gameId = data.game_id;
+      roundIdx = 0;
+      numRounds = data.num_rounds;
+      document.getElementById("you-score").textContent = "You: 0";
+      document.getElementById("ai-score").textContent = "AI: 0";
+      loadRound();
+    }
+
+    function loadRound() {
+      pickedLatLng = null;
+      roundSubmitted = false;
+      playLayer.clearLayers();
+      playMap.setView([20, 0], 2);
+      document.getElementById("round-label").textContent = `Round ${roundIdx + 1} / ${numRounds}`;
+      document.getElementById("play-img").src = `/api/game/${gameId}/round/${roundIdx}/image?t=${Date.now()}`;
+      document.getElementById("play-result").style.display = "none";
+      document.getElementById("btn-submit-guess").disabled = true;
+      document.getElementById("btn-next-round").classList.add("hidden");
+      document.getElementById("pin-coords").textContent = "Click the map to place your pin.";
+    }
+
+    async function submitPlayGuess() {
+      if (!gameId || !pickedLatLng) return;
+      document.getElementById("btn-submit-guess").disabled = true;
+      document.getElementById("pin-coords").textContent = "AI is guessing...";
+      const res = await fetch(`/api/game/${gameId}/round/${roundIdx}/guess`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: pickedLatLng.lat, lon: pickedLatLng.lng }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById("play-error").textContent = data.error || "Guess failed";
+        document.getElementById("play-error").style.display = "block";
+        document.getElementById("btn-submit-guess").disabled = false;
+        document.getElementById("pin-coords").textContent = `Pin: ${pickedLatLng.lat.toFixed(4)}, ${pickedLatLng.lng.toFixed(4)}`;
+        return;
+      }
+      roundSubmitted = true;
+      playLayer.clearLayers();
+      const act = [data.actual.lat, data.actual.lon];
+      const hum = [data.human.lat, data.human.lon];
+      const ai = [data.ai.lat, data.ai.lon];
+      L.circleMarker(act, { radius: 9, color: "#28c76f", fillOpacity: 0.95 }).bindPopup(`Actual: ${data.actual.country_iso2} (${data.actual.region})`).addTo(playLayer);
+      L.circleMarker(hum, { radius: 8, color: "#2d6cdf", fillOpacity: 0.9 }).bindPopup(`You: ${data.human.distance_km} km`).addTo(playLayer);
+      L.circleMarker(ai, { radius: 8, color: "#ea5455", fillOpacity: 0.9 }).bindPopup(`AI (${data.ai.country_iso2}): ${data.ai.distance_km} km`).addTo(playLayer);
+      L.polyline([hum, act], { color: "#2d6cdf", dashArray: "5,6" }).addTo(playLayer);
+      L.polyline([ai, act], { color: "#ea5455", dashArray: "5,6" }).addTo(playLayer);
+      playMap.fitBounds(L.latLngBounds([act, hum, ai]).pad(0.25));
+
+      document.getElementById("you-score").textContent = `You: ${Math.round(data.scoreboard.human_total)}`;
+      document.getElementById("ai-score").textContent = `AI: ${Math.round(data.scoreboard.ai_total)}`;
+      const box = document.getElementById("play-result");
+      box.innerHTML =
+        `<b>Actual:</b> ${data.actual.country_iso2} (${data.actual.region || "—"})<br/>` +
+        `<b>You:</b> ${data.human.distance_km} km (+${Math.round(data.human.score_5000)} pts) | ` +
+        `<b>AI (${data.ai.country_iso2}):</b> ${data.ai.distance_km} km (+${Math.round(data.ai.score_5000)} pts)`;
+      box.style.display = "block";
+      document.getElementById("pin-coords").textContent =
+        roundIdx + 1 >= numRounds ? `Final: You ${Math.round(data.scoreboard.human_total)} vs AI ${Math.round(data.scoreboard.ai_total)}` : "Round complete.";
+      if (roundIdx + 1 < numRounds) {
+        document.getElementById("btn-next-round").classList.remove("hidden");
+      }
+    }
+
+    function nextRound() {
+      roundIdx += 1;
+      loadRound();
+    }
+
+    function previewPhoto() {
+      const file = document.getElementById("photo-input").files[0];
+      document.getElementById("upload-error").style.display = "none";
+      document.getElementById("upload-ok").style.display = "none";
+      if (!file) return;
+      document.getElementById("upload-preview").src = URL.createObjectURL(file);
+    }
+
+    async function uploadAndPredict() {
+      const file = document.getElementById("photo-input").files[0];
+      const errBox = document.getElementById("upload-error");
+      const okBox = document.getElementById("upload-ok");
+      errBox.style.display = "none";
+      okBox.style.display = "none";
+      if (!file) {
+        errBox.textContent = "Please choose an image file first.";
+        errBox.style.display = "block";
+        return;
+      }
+      const btn = document.getElementById("btn-predict-photo");
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Running...";
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/predict-photo", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          errBox.textContent = `Validation failed (${data.code || "error"}): ${data.error}`;
+          errBox.style.display = "block";
+          return;
+        }
+        const p = data.prediction, v = data.validation;
+        okBox.innerHTML =
+          `<b>Validated:</b> ${v.format} ${v.width}&times;${v.height} (EXIF stripped) &rarr; ` +
+          `<b>Prediction:</b> ${p.pred_country_iso2} (${p.pred_lat}, ${p.pred_lon}) | Conf: ${(p.top1_confidence * 100).toFixed(1)}%`;
+        okBox.style.display = "block";
+
+        uploadLayer.clearLayers();
+        L.circleMarker([p.pred_lat, p.pred_lon], { radius: 9, color: "#ea5455", fillOpacity: 0.95 })
+          .bindPopup(`#1 ${p.pred_country_iso2}`).addTo(uploadLayer);
+        uploadMap.setView([p.pred_lat, p.pred_lon], 6);
+
+        const tbl = document.getElementById("upload-top5");
+        const tbody = tbl.querySelector("tbody");
+        tbody.innerHTML = "";
+        p.top5.forEach((c, i) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${i + 1}</td><td>${c.country_iso2}</td><td>${c.region || "—"}</td><td>${c.lat}, ${c.lon}</td><td>${(c.confidence * 100).toFixed(1)}%</td>`;
+          tbody.appendChild(tr);
+        });
+        tbl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+
+    loadHealth().then(startNewGame);
+  </script>
+</body>
+</html>
