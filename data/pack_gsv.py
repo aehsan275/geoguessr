@@ -43,6 +43,34 @@ def filter_hard_priority_rows(
     return df.loc[is_prio | keep_common].reset_index(drop=True)
 
 
+def load_weakness_weights(path: Path) -> tuple[float, dict[str, float]]:
+    """Load `(default_keep_prob, country_keep_probs)` from an `audit-weaknesses` weights JSON."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    default_p = float(payload.get("default_keep_prob", 1.0))
+    probs = {str(k).strip().upper(): float(v) for k, v in dict(payload.get("country_keep_probs", {})).items()}
+    return default_p, probs
+
+
+def filter_weakness_targeted_rows(
+    df: pd.DataFrame,
+    country_keep_probs: dict[str, float],
+    default_keep_prob: float,
+    rng: np.random.Generator,
+) -> pd.DataFrame:
+    """Subsample rows per country using empirical weakness keep-probabilities."""
+    if len(df) == 0:
+        return df.reset_index(drop=True)
+    probs = np.array(
+        [
+            country_keep_probs.get(str(c).strip().upper() if pd.notna(c) else "", default_keep_prob)
+            for c in df["country_code"]
+        ],
+        dtype=np.float64,
+    )
+    keep = rng.random(len(df)) < np.clip(probs, 0.0, 1.0)
+    return df.loc[keep].reset_index(drop=True)
+
+
 def build_val_exclusion_index(
     val_lats: np.ndarray,
     val_lons: np.ndarray,
@@ -237,10 +265,15 @@ def pack_gsv_splits(
     max_wall_minutes: int = 0,
     mode: str = "standard",
     common_keep_prob: float = 0.4,
+    weakness_weights: Path | None = None,
 ) -> dict:
     """Pack mixed `world-streetview-500k` + `streetview-acw-300k` shards with zero panoid/spatial leakage."""
     t0 = time.perf_counter()
-    extra_hard = mode == "extra-hard"
+    weakness_mode = mode == "weakness-targeted"
+    extra_hard = mode == "extra-hard" or weakness_mode
+    default_keep_prob, country_keep_probs = (
+        load_weakness_weights(weakness_weights) if (weakness_mode and weakness_weights is not None) else (1.0, {})
+    )
     if extra_hard:
         oof_max = 0
         num_oof_shards = 0
@@ -292,7 +325,7 @@ def pack_gsv_splits(
     )
 
     # 2. Open train and OOF sharded tars.
-    shard_prefix = "gsv_train_hard" if extra_hard else "gsv_train"
+    shard_prefix = "gsv_train_weak" if weakness_mode else ("gsv_train_hard" if extra_hard else "gsv_train")
     train_paths = [train_dir / f"{shard_prefix}_{i:02d}.tar" for i in range(num_train_shards)]
     oof_paths = [oof_dir / f"gsv_oof_{i:02d}.tar" for i in range(num_oof_shards)]
     train_tars = [tarfile.open(p, "w") for p in train_paths]
@@ -346,7 +379,14 @@ def pack_gsv_splits(
                 buckets = [assign_panoid_bucket(pid) for pid in clean_df["panoid"]]
                 oof_mask = np.array([b == "oof" for b in buckets], dtype=bool)
                 train_df = clean_df.loc[~oof_mask].reset_index(drop=True)
-                if extra_hard:
+                if weakness_mode:
+                    train_df = filter_weakness_targeted_rows(
+                        train_df,
+                        country_keep_probs=country_keep_probs,
+                        default_keep_prob=default_keep_prob,
+                        rng=rng,
+                    )
+                elif extra_hard:
                     train_df = filter_hard_priority_rows(train_df, common_keep_prob=common_keep_prob, rng=rng)
                 oof_df = clean_df.loc[oof_mask].reset_index(drop=True)
 
@@ -412,7 +452,7 @@ def pack_gsv_splits(
         "num_oof_shards": num_oof_shards,
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
-    manifest_name = "gsv_hard_manifest.json" if extra_hard else "gsv_manifest.json"
+    manifest_name = "gsv_weak_manifest.json" if weakness_mode else ("gsv_hard_manifest.json" if extra_hard else "gsv_manifest.json")
     manifest_path = out_dir / manifest_name
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if gcs_out:
@@ -433,8 +473,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--min-val-km", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-wall-minutes", type=int, default=0)
-    p.add_argument("--mode", choices=("standard", "extra-hard"), default="standard")
+    p.add_argument("--mode", choices=("standard", "extra-hard", "weakness-targeted"), default="standard")
     p.add_argument("--common-keep-prob", type=float, default=0.4)
+    p.add_argument("--weakness-weights", type=Path, default=None)
     return p.parse_args(argv)
 
 
@@ -454,6 +495,7 @@ def main(argv: list[str] | None = None) -> None:
         max_wall_minutes=args.max_wall_minutes,
         mode=args.mode,
         common_keep_prob=args.common_keep_prob,
+        weakness_weights=args.weakness_weights,
     )
     print(json.dumps(manifest, indent=2), flush=True)
 

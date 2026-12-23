@@ -84,6 +84,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--country-loss-weight", type=float, default=0.25)
     parser.add_argument("--offset-loss-weight", type=float, default=0.5)
     parser.add_argument("--geo-loss-weight", type=float, default=0.0)
+    parser.add_argument("--hard-mining-alpha", type=float, default=0.0)
     parser.add_argument("--eval-every-steps", type=int, default=1000)
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--total-steps", type=int, default=0)
@@ -316,11 +317,22 @@ def train(args: argparse.Namespace) -> dict:
 
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                     outputs = model(imgs)
-                    loss, stats = criterion(outputs, gids, target_offsets)
-                    if args.geo_loss_weight > 0.0:
-                        geo_l = expected_geoguessr_score_loss(
-                            outputs["geocell_logits"], gt_lats, gt_lons, cell_xyz
+                    geo_l_vec = None
+                    sample_weights = None
+                    if args.geo_loss_weight > 0.0 or args.hard_mining_alpha > 0.0:
+                        geo_l_vec = expected_geoguessr_score_loss(
+                            outputs["geocell_logits"], gt_lats, gt_lons, cell_xyz, return_per_sample=True
                         )
+                    if args.hard_mining_alpha > 0.0 and geo_l_vec is not None:
+                        sample_weights = 1.0 + float(args.hard_mining_alpha) * geo_l_vec.detach()
+
+                    loss, stats = criterion(outputs, gids, target_offsets, sample_weights=sample_weights)
+                    if args.geo_loss_weight > 0.0 and geo_l_vec is not None:
+                        if sample_weights is not None:
+                            norm_w = sample_weights / sample_weights.mean().clamp_min(1e-6)
+                            geo_l = (norm_w * geo_l_vec).mean()
+                        else:
+                            geo_l = geo_l_vec.mean()
                         loss = loss + float(args.geo_loss_weight) * geo_l
                         stats["geo_score_loss"] = float(geo_l.detach())
                         stats["loss"] = float(loss.detach())

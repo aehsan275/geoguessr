@@ -1,0 +1,1253 @@
+{
+  "total_samples": 5998,
+  "num_countries": 99,
+  "overall_mean_score_5000": 4427.03,
+  "overall_median_km": 119.14,
+  "worst_countries": [
+    {
+      "country": "ID",
+      "count": 155,
+      "country_acc": 0.9161,
+      "mean_score_5000": 3870.48,
+      "mean_km": 781.8,
+      "median_km": 288.63,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "RU",
+      "count": 241,
+      "country_acc": 0.9585,
+      "mean_score_5000": 4105.84,
+      "mean_km": 572.1,
+      "median_km": 215.17,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CR",
+      "count": 13,
+      "country_acc": 0.5385,
+      "mean_score_5000": 4115.46,
+      "mean_km": 1265.33,
+      "median_km": 86.15,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "BR",
+      "count": 343,
+      "country_acc": 0.9738,
+      "mean_score_5000": 4167.22,
+      "mean_km": 540.25,
+      "median_km": 222.17,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "MY",
+      "count": 68,
+      "country_acc": 0.8971,
+      "mean_score_5000": 4184.39,
+      "mean_km": 602.87,
+      "median_km": 191.52,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AE",
+      "count": 18,
+      "country_acc": 0.6111,
+      "mean_score_5000": 4185.94,
+      "mean_km": 1745.39,
+      "median_km": 36.45,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "IT",
+      "count": 99,
+      "country_acc": 0.7273,
+      "mean_score_5000": 4186.51,
+      "mean_km": 654.75,
+      "median_km": 115.19,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "BE",
+      "count": 22,
+      "country_acc": 0.5909,
+      "mean_score_5000": 4191.11,
+      "mean_km": 726.58,
+      "median_km": 73.94,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "MX",
+      "count": 158,
+      "country_acc": 0.9241,
+      "mean_score_5000": 4222.21,
+      "mean_km": 617.07,
+      "median_km": 140.19,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "PH",
+      "count": 88,
+      "country_acc": 0.9091,
+      "mean_score_5000": 4225.92,
+      "mean_km": 390.59,
+      "median_km": 220.01,
+      "keep_prob": 0.8124
+    },
+    {
+      "country": "CO",
+      "count": 73,
+      "country_acc": 0.8767,
+      "mean_score_5000": 4254.1,
+      "mean_km": 1032.94,
+      "median_km": 111.8,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "LV",
+      "count": 24,
+      "country_acc": 0.5,
+      "mean_score_5000": 4258.75,
+      "mean_km": 371.53,
+      "median_km": 214.11,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CA",
+      "count": 215,
+      "country_acc": 0.9442,
+      "mean_score_5000": 4341.01,
+      "mean_km": 366.92,
+      "median_km": 149.16,
+      "keep_prob": 0.7177
+    },
+    {
+      "country": "IM",
+      "count": 3,
+      "country_acc": 0.3333,
+      "mean_score_5000": 4345.6,
+      "mean_km": 289.25,
+      "median_km": 407.66,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "LT",
+      "count": 22,
+      "country_acc": 0.7273,
+      "mean_score_5000": 4346.81,
+      "mean_km": 377.76,
+      "median_km": 117.56,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AU",
+      "count": 218,
+      "country_acc": 0.9862,
+      "mean_score_5000": 4362.34,
+      "mean_km": 380.53,
+      "median_km": 119.52,
+      "keep_prob": 0.7721
+    },
+    {
+      "country": "CZ",
+      "count": 37,
+      "country_acc": 0.5946,
+      "mean_score_5000": 4379.05,
+      "mean_km": 296.28,
+      "median_km": 144.48,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CL",
+      "count": 72,
+      "country_acc": 0.9444,
+      "mean_score_5000": 4381.29,
+      "mean_km": 492.04,
+      "median_km": 154.0,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AR",
+      "count": 142,
+      "country_acc": 0.9577,
+      "mean_score_5000": 4383.93,
+      "mean_km": 427.64,
+      "median_km": 178.47,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "NA",
+      "count": 39,
+      "country_acc": 0.0,
+      "mean_score_5000": 4386.46,
+      "mean_km": 353.12,
+      "median_km": 222.89,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "KZ",
+      "count": 28,
+      "country_acc": 1.0,
+      "mean_score_5000": 4390.96,
+      "mean_km": 287.05,
+      "median_km": 147.86,
+      "keep_prob": 0.3982
+    },
+    {
+      "country": "EE",
+      "count": 24,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4394.73,
+      "mean_km": 467.71,
+      "median_km": 83.27,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "TW",
+      "count": 30,
+      "country_acc": 0.8667,
+      "mean_score_5000": 4395.57,
+      "mean_km": 883.57,
+      "median_km": 47.37,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "VN",
+      "count": 74,
+      "country_acc": 0.8919,
+      "mean_score_5000": 4400.33,
+      "mean_km": 305.28,
+      "median_km": 122.02,
+      "keep_prob": 0.4711
+    },
+    {
+      "country": "LK",
+      "count": 31,
+      "country_acc": 0.9032,
+      "mean_score_5000": 4401.37,
+      "mean_km": 788.25,
+      "median_km": 55.6,
+      "keep_prob": 1.0
+    }
+  ],
+  "all_countries": [
+    {
+      "country": "ID",
+      "count": 155,
+      "country_acc": 0.9161,
+      "mean_score_5000": 3870.48,
+      "mean_km": 781.8,
+      "median_km": 288.63,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "RU",
+      "count": 241,
+      "country_acc": 0.9585,
+      "mean_score_5000": 4105.84,
+      "mean_km": 572.1,
+      "median_km": 215.17,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CR",
+      "count": 13,
+      "country_acc": 0.5385,
+      "mean_score_5000": 4115.46,
+      "mean_km": 1265.33,
+      "median_km": 86.15,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "BR",
+      "count": 343,
+      "country_acc": 0.9738,
+      "mean_score_5000": 4167.22,
+      "mean_km": 540.25,
+      "median_km": 222.17,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "MY",
+      "count": 68,
+      "country_acc": 0.8971,
+      "mean_score_5000": 4184.39,
+      "mean_km": 602.87,
+      "median_km": 191.52,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AE",
+      "count": 18,
+      "country_acc": 0.6111,
+      "mean_score_5000": 4185.94,
+      "mean_km": 1745.39,
+      "median_km": 36.45,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "IT",
+      "count": 99,
+      "country_acc": 0.7273,
+      "mean_score_5000": 4186.51,
+      "mean_km": 654.75,
+      "median_km": 115.19,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "BE",
+      "count": 22,
+      "country_acc": 0.5909,
+      "mean_score_5000": 4191.11,
+      "mean_km": 726.58,
+      "median_km": 73.94,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "MX",
+      "count": 158,
+      "country_acc": 0.9241,
+      "mean_score_5000": 4222.21,
+      "mean_km": 617.07,
+      "median_km": 140.19,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "PH",
+      "count": 88,
+      "country_acc": 0.9091,
+      "mean_score_5000": 4225.92,
+      "mean_km": 390.59,
+      "median_km": 220.01,
+      "keep_prob": 0.8124
+    },
+    {
+      "country": "CO",
+      "count": 73,
+      "country_acc": 0.8767,
+      "mean_score_5000": 4254.1,
+      "mean_km": 1032.94,
+      "median_km": 111.8,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "LV",
+      "count": 24,
+      "country_acc": 0.5,
+      "mean_score_5000": 4258.75,
+      "mean_km": 371.53,
+      "median_km": 214.11,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CA",
+      "count": 215,
+      "country_acc": 0.9442,
+      "mean_score_5000": 4341.01,
+      "mean_km": 366.92,
+      "median_km": 149.16,
+      "keep_prob": 0.7177
+    },
+    {
+      "country": "IM",
+      "count": 3,
+      "country_acc": 0.3333,
+      "mean_score_5000": 4345.6,
+      "mean_km": 289.25,
+      "median_km": 407.66,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "LT",
+      "count": 22,
+      "country_acc": 0.7273,
+      "mean_score_5000": 4346.81,
+      "mean_km": 377.76,
+      "median_km": 117.56,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AU",
+      "count": 218,
+      "country_acc": 0.9862,
+      "mean_score_5000": 4362.34,
+      "mean_km": 380.53,
+      "median_km": 119.52,
+      "keep_prob": 0.7721
+    },
+    {
+      "country": "CZ",
+      "count": 37,
+      "country_acc": 0.5946,
+      "mean_score_5000": 4379.05,
+      "mean_km": 296.28,
+      "median_km": 144.48,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CL",
+      "count": 72,
+      "country_acc": 0.9444,
+      "mean_score_5000": 4381.29,
+      "mean_km": 492.04,
+      "median_km": 154.0,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AR",
+      "count": 142,
+      "country_acc": 0.9577,
+      "mean_score_5000": 4383.93,
+      "mean_km": 427.64,
+      "median_km": 178.47,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "NA",
+      "count": 39,
+      "country_acc": 0.0,
+      "mean_score_5000": 4386.46,
+      "mean_km": 353.12,
+      "median_km": 222.89,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "KZ",
+      "count": 28,
+      "country_acc": 1.0,
+      "mean_score_5000": 4390.96,
+      "mean_km": 287.05,
+      "median_km": 147.86,
+      "keep_prob": 0.3982
+    },
+    {
+      "country": "EE",
+      "count": 24,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4394.73,
+      "mean_km": 467.71,
+      "median_km": 83.27,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "TW",
+      "count": 30,
+      "country_acc": 0.8667,
+      "mean_score_5000": 4395.57,
+      "mean_km": 883.57,
+      "median_km": 47.37,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "VN",
+      "count": 74,
+      "country_acc": 0.8919,
+      "mean_score_5000": 4400.33,
+      "mean_km": 305.28,
+      "median_km": 122.02,
+      "keep_prob": 0.4711
+    },
+    {
+      "country": "LK",
+      "count": 31,
+      "country_acc": 0.9032,
+      "mean_score_5000": 4401.37,
+      "mean_km": 788.25,
+      "median_km": 55.6,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "FR",
+      "count": 154,
+      "country_acc": 0.8636,
+      "mean_score_5000": 4405.53,
+      "mean_km": 567.85,
+      "median_km": 118.94,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "GR",
+      "count": 54,
+      "country_acc": 0.7963,
+      "mean_score_5000": 4410.26,
+      "mean_km": 300.81,
+      "median_km": 118.39,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "ES",
+      "count": 112,
+      "country_acc": 0.9018,
+      "mean_score_5000": 4413.9,
+      "mean_km": 451.71,
+      "median_km": 115.1,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "DK",
+      "count": 34,
+      "country_acc": 0.8529,
+      "mean_score_5000": 4417.05,
+      "mean_km": 436.09,
+      "median_km": 67.2,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "IN",
+      "count": 372,
+      "country_acc": 0.9839,
+      "mean_score_5000": 4421.21,
+      "mean_km": 276.67,
+      "median_km": 158.53,
+      "keep_prob": 0.3567
+    },
+    {
+      "country": "NO",
+      "count": 69,
+      "country_acc": 0.8986,
+      "mean_score_5000": 4433.75,
+      "mean_km": 340.0,
+      "median_km": 94.38,
+      "keep_prob": 0.61
+    },
+    {
+      "country": "TH",
+      "count": 126,
+      "country_acc": 0.9444,
+      "mean_score_5000": 4440.49,
+      "mean_km": 490.89,
+      "median_km": 127.08,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "PE",
+      "count": 67,
+      "country_acc": 0.9552,
+      "mean_score_5000": 4458.04,
+      "mean_km": 272.84,
+      "median_km": 118.86,
+      "keep_prob": 0.3413
+    },
+    {
+      "country": "JP",
+      "count": 128,
+      "country_acc": 1.0,
+      "mean_score_5000": 4466.25,
+      "mean_km": 243.22,
+      "median_km": 141.39,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "PL",
+      "count": 86,
+      "country_acc": 0.8372,
+      "mean_score_5000": 4467.84,
+      "mean_km": 307.21,
+      "median_km": 136.72,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "US",
+      "count": 734,
+      "country_acc": 0.9605,
+      "mean_score_5000": 4470.6,
+      "mean_km": 320.88,
+      "median_km": 122.44,
+      "keep_prob": 0.5335
+    },
+    {
+      "country": "TR",
+      "count": 106,
+      "country_acc": 0.9245,
+      "mean_score_5000": 4479.41,
+      "mean_km": 304.05,
+      "median_km": 112.91,
+      "keep_prob": 0.4662
+    },
+    {
+      "country": "NP",
+      "count": 24,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4492.92,
+      "mean_km": 227.58,
+      "median_km": 124.33,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "KR",
+      "count": 21,
+      "country_acc": 0.9524,
+      "mean_score_5000": 4497.46,
+      "mean_km": 534.79,
+      "median_km": 99.31,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "GB",
+      "count": 86,
+      "country_acc": 0.814,
+      "mean_score_5000": 4508.02,
+      "mean_km": 413.01,
+      "median_km": 96.9,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "BG",
+      "count": 40,
+      "country_acc": 0.775,
+      "mean_score_5000": 4510.91,
+      "mean_km": 219.16,
+      "median_km": 125.34,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "UA",
+      "count": 46,
+      "country_acc": 1.0,
+      "mean_score_5000": 4512.99,
+      "mean_km": 208.7,
+      "median_km": 191.56,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "SE",
+      "count": 86,
+      "country_acc": 0.7093,
+      "mean_score_5000": 4520.42,
+      "mean_km": 218.23,
+      "median_km": 102.28,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "NG",
+      "count": 44,
+      "country_acc": 0.9545,
+      "mean_score_5000": 4524.06,
+      "mean_km": 341.15,
+      "median_km": 123.33,
+      "keep_prob": 0.6146
+    },
+    {
+      "country": "SK",
+      "count": 21,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4525.74,
+      "mean_km": 211.83,
+      "median_km": 108.14,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "RO",
+      "count": 56,
+      "country_acc": 0.7321,
+      "mean_score_5000": 4530.28,
+      "mean_km": 214.09,
+      "median_km": 111.77,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "HR",
+      "count": 30,
+      "country_acc": 0.8333,
+      "mean_score_5000": 4537.03,
+      "mean_km": 609.24,
+      "median_km": 42.9,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "KH",
+      "count": 41,
+      "country_acc": 0.9268,
+      "mean_score_5000": 4563.88,
+      "mean_km": 239.76,
+      "median_km": 65.74,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "RS",
+      "count": 24,
+      "country_acc": 0.7917,
+      "mean_score_5000": 4566.04,
+      "mean_km": 440.67,
+      "median_km": 60.05,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "UY",
+      "count": 31,
+      "country_acc": 0.9355,
+      "mean_score_5000": 4568.87,
+      "mean_km": 186.35,
+      "median_km": 127.36,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "FI",
+      "count": 65,
+      "country_acc": 0.8769,
+      "mean_score_5000": 4586.35,
+      "mean_km": 181.41,
+      "median_km": 110.74,
+      "keep_prob": 0.5269
+    },
+    {
+      "country": "LU",
+      "count": 8,
+      "country_acc": 0.375,
+      "mean_score_5000": 4636.32,
+      "mean_km": 159.97,
+      "median_km": 59.79,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "NZ",
+      "count": 58,
+      "country_acc": 1.0,
+      "mean_score_5000": 4649.47,
+      "mean_km": 154.73,
+      "median_km": 75.0,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "ZA",
+      "count": 126,
+      "country_acc": 0.9921,
+      "mean_score_5000": 4651.45,
+      "mean_km": 213.62,
+      "median_km": 88.13,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "MK",
+      "count": 3,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4662.77,
+      "mean_km": 143.01,
+      "median_km": 116.02,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "HU",
+      "count": 36,
+      "country_acc": 0.8333,
+      "mean_score_5000": 4665.85,
+      "mean_km": 150.21,
+      "median_km": 64.66,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "DE",
+      "count": 73,
+      "country_acc": 0.7945,
+      "mean_score_5000": 4680.45,
+      "mean_km": 136.22,
+      "median_km": 75.29,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "IE",
+      "count": 39,
+      "country_acc": 0.8718,
+      "mean_score_5000": 4694.93,
+      "mean_km": 130.15,
+      "median_km": 84.4,
+      "keep_prob": 0.5885
+    },
+    {
+      "country": "NL",
+      "count": 28,
+      "country_acc": 0.75,
+      "mean_score_5000": 4700.06,
+      "mean_km": 133.26,
+      "median_km": 57.89,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "PT",
+      "count": 35,
+      "country_acc": 0.8571,
+      "mean_score_5000": 4705.01,
+      "mean_km": 153.3,
+      "median_km": 39.68,
+      "keep_prob": 0.7643
+    },
+    {
+      "country": "PY",
+      "count": 36,
+      "country_acc": 0.9722,
+      "mean_score_5000": 4713.88,
+      "mean_km": 121.01,
+      "median_km": 74.3,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "KE",
+      "count": 60,
+      "country_acc": 1.0,
+      "mean_score_5000": 4717.17,
+      "mean_km": 119.12,
+      "median_km": 85.75,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "IS",
+      "count": 21,
+      "country_acc": 1.0,
+      "mean_score_5000": 4722.36,
+      "mean_km": 118.19,
+      "median_km": 69.68,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "PA",
+      "count": 13,
+      "country_acc": 0.9231,
+      "mean_score_5000": 4722.4,
+      "mean_km": 133.35,
+      "median_km": 46.14,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "BW",
+      "count": 23,
+      "country_acc": 1.0,
+      "mean_score_5000": 4723.16,
+      "mean_km": 119.12,
+      "median_km": 74.94,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "OM",
+      "count": 41,
+      "country_acc": 1.0,
+      "mean_score_5000": 4729.9,
+      "mean_km": 113.66,
+      "median_km": 72.16,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "BD",
+      "count": 36,
+      "country_acc": 1.0,
+      "mean_score_5000": 4738.63,
+      "mean_km": 110.2,
+      "median_km": 67.83,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "SG",
+      "count": 6,
+      "country_acc": 0.6667,
+      "mean_score_5000": 4742.26,
+      "mean_km": 110.72,
+      "median_km": 16.48,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "CY",
+      "count": 5,
+      "country_acc": 0.8,
+      "mean_score_5000": 4743.92,
+      "mean_km": 110.19,
+      "median_km": 51.99,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "GH",
+      "count": 33,
+      "country_acc": 0.9697,
+      "mean_score_5000": 4745.84,
+      "mean_km": 110.32,
+      "median_km": 70.53,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "GT",
+      "count": 29,
+      "country_acc": 0.931,
+      "mean_score_5000": 4755.33,
+      "mean_km": 125.01,
+      "median_km": 32.63,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "BA",
+      "count": 20,
+      "country_acc": 0.65,
+      "mean_score_5000": 4756.57,
+      "mean_km": 104.39,
+      "median_km": 74.03,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "AT",
+      "count": 33,
+      "country_acc": 0.8182,
+      "mean_score_5000": 4756.88,
+      "mean_km": 102.75,
+      "median_km": 72.52,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "EC",
+      "count": 39,
+      "country_acc": 0.9231,
+      "mean_score_5000": 4778.27,
+      "mean_km": 94.34,
+      "median_km": 50.95,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "DO",
+      "count": 5,
+      "country_acc": 1.0,
+      "mean_score_5000": 4782.61,
+      "mean_km": 89.57,
+      "median_km": 128.08,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "LS",
+      "count": 7,
+      "country_acc": 0.8571,
+      "mean_score_5000": 4789.13,
+      "mean_km": 92.18,
+      "median_km": 18.04,
+      "keep_prob": 0.7643
+    },
+    {
+      "country": "PS",
+      "count": 6,
+      "country_acc": 0.1667,
+      "mean_score_5000": 4801.49,
+      "mean_km": 81.22,
+      "median_km": 73.86,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "SN",
+      "count": 37,
+      "country_acc": 1.0,
+      "mean_score_5000": 4835.73,
+      "mean_km": 67.51,
+      "median_km": 48.38,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "BO",
+      "count": 34,
+      "country_acc": 0.9706,
+      "mean_score_5000": 4836.41,
+      "mean_km": 67.35,
+      "median_km": 49.84,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "PR",
+      "count": 5,
+      "country_acc": 1.0,
+      "mean_score_5000": 4838.28,
+      "mean_km": 66.0,
+      "median_km": 51.1,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "BT",
+      "count": 10,
+      "country_acc": 1.0,
+      "mean_score_5000": 4850.36,
+      "mean_km": 61.12,
+      "median_km": 50.53,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "CH",
+      "count": 22,
+      "country_acc": 0.9545,
+      "mean_score_5000": 4852.08,
+      "mean_km": 60.77,
+      "median_km": 41.79,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "VI",
+      "count": 4,
+      "country_acc": 1.0,
+      "mean_score_5000": 4856.4,
+      "mean_km": 58.32,
+      "median_km": 59.09,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "SZ",
+      "count": 10,
+      "country_acc": 1.0,
+      "mean_score_5000": 4878.17,
+      "mean_km": 49.55,
+      "median_km": 43.52,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "KG",
+      "count": 17,
+      "country_acc": 0.9412,
+      "mean_score_5000": 4878.57,
+      "mean_km": 50.26,
+      "median_km": 25.31,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "TN",
+      "count": 14,
+      "country_acc": 1.0,
+      "mean_score_5000": 4878.9,
+      "mean_km": 49.53,
+      "median_km": 37.91,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "IL",
+      "count": 15,
+      "country_acc": 1.0,
+      "mean_score_5000": 4884.14,
+      "mean_km": 47.21,
+      "median_km": 41.97,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "AL",
+      "count": 11,
+      "country_acc": 0.9091,
+      "mean_score_5000": 4905.58,
+      "mean_km": 38.56,
+      "median_km": 20.81,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "ME",
+      "count": 7,
+      "country_acc": 0.7143,
+      "mean_score_5000": 4906.41,
+      "mean_km": 37.9,
+      "median_km": 33.74,
+      "keep_prob": 1.0
+    },
+    {
+      "country": "FO",
+      "count": 5,
+      "country_acc": 1.0,
+      "mean_score_5000": 4908.94,
+      "mean_km": 36.84,
+      "median_km": 32.86,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "AX",
+      "count": 4,
+      "country_acc": 1.0,
+      "mean_score_5000": 4913.16,
+      "mean_km": 35.12,
+      "median_km": 41.19,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "JO",
+      "count": 18,
+      "country_acc": 1.0,
+      "mean_score_5000": 4921.15,
+      "mean_km": 32.03,
+      "median_km": 24.48,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "UG",
+      "count": 3,
+      "country_acc": 1.0,
+      "mean_score_5000": 4931.5,
+      "mean_km": 27.61,
+      "median_km": 29.48,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "RW",
+      "count": 5,
+      "country_acc": 1.0,
+      "mean_score_5000": 4932.32,
+      "mean_km": 27.36,
+      "median_km": 31.71,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "CW",
+      "count": 3,
+      "country_acc": 1.0,
+      "mean_score_5000": 4935.33,
+      "mean_km": 26.04,
+      "median_km": 26.73,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "QA",
+      "count": 10,
+      "country_acc": 1.0,
+      "mean_score_5000": 4940.14,
+      "mean_km": 24.13,
+      "median_km": 18.02,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "RE",
+      "count": 4,
+      "country_acc": 1.0,
+      "mean_score_5000": 4948.6,
+      "mean_km": 20.76,
+      "median_km": 12.14,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "LA",
+      "count": 4,
+      "country_acc": 1.0,
+      "mean_score_5000": 4962.66,
+      "mean_km": 15.0,
+      "median_km": 11.96,
+      "keep_prob": 0.12
+    },
+    {
+      "country": "HK",
+      "count": 6,
+      "country_acc": 1.0,
+      "mean_score_5000": 4963.33,
+      "mean_km": 14.74,
+      "median_km": 11.33,
+      "keep_prob": 0.12
+    }
+  ],
+  "top_confusions": [
+    {
+      "true_country": "NA",
+      "pred_country": "BW",
+      "count": 23
+    },
+    {
+      "true_country": "US",
+      "pred_country": "CA",
+      "count": 17
+    },
+    {
+      "true_country": "NA",
+      "pred_country": "AO",
+      "count": 11
+    },
+    {
+      "true_country": "CA",
+      "pred_country": "US",
+      "count": 10
+    },
+    {
+      "true_country": "NP",
+      "pred_country": "IN",
+      "count": 8
+    },
+    {
+      "true_country": "PH",
+      "pred_country": "ID",
+      "count": 8
+    },
+    {
+      "true_country": "SE",
+      "pred_country": "NO",
+      "count": 8
+    },
+    {
+      "true_country": "GB",
+      "pred_country": "IE",
+      "count": 8
+    },
+    {
+      "true_country": "SE",
+      "pred_country": "FI",
+      "count": 7
+    },
+    {
+      "true_country": "RO",
+      "pred_country": "BG",
+      "count": 6
+    },
+    {
+      "true_country": "RU",
+      "pred_country": "UA",
+      "count": 6
+    },
+    {
+      "true_country": "FI",
+      "pred_country": "SE",
+      "count": 6
+    },
+    {
+      "true_country": "MY",
+      "pred_country": "ID",
+      "count": 6
+    },
+    {
+      "true_country": "LV",
+      "pred_country": "LT",
+      "count": 5
+    },
+    {
+      "true_country": "IT",
+      "pred_country": "GR",
+      "count": 5
+    },
+    {
+      "true_country": "ID",
+      "pred_country": "PH",
+      "count": 5
+    },
+    {
+      "true_country": "IE",
+      "pred_country": "GB",
+      "count": 5
+    },
+    {
+      "true_country": "BA",
+      "pred_country": "HR",
+      "count": 5
+    },
+    {
+      "true_country": "CR",
+      "pred_country": "PA",
+      "count": 4
+    },
+    {
+      "true_country": "EE",
+      "pred_country": "LV",
+      "count": 4
+    },
+    {
+      "true_country": "NA",
+      "pred_country": "ZA",
+      "count": 4
+    },
+    {
+      "true_country": "PS",
+      "pred_country": "IL",
+      "count": 4
+    },
+    {
+      "true_country": "FR",
+      "pred_country": "IT",
+      "count": 4
+    },
+    {
+      "true_country": "PT",
+      "pred_country": "ES",
+      "count": 4
+    },
+    {
+      "true_country": "MX",
+      "pred_country": "AR",
+      "count": 4
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 295.02,
+  "total_cad": 308.49,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -421,6 +421,20 @@
       "elapsed_seconds": 28800.0,
       "cost_cad": 9.53,
       "timestamp_utc": "2026-12-23T06:22:00Z"
+    },
+    {
+      "label": "phase-2g-weakness-audit-and-pack",
+      "machine_type": "n2-standard-8",
+      "elapsed_seconds": 1957.72,
+      "cost_cad": 5.0651,
+      "timestamp_utc": "2026-12-23T07:22:00Z"
+    },
+    {
+      "label": "phase-2g-instinct-gsv-weakness-pro",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 9102.99,
+      "cost_cad": 8.4049,
+      "timestamp_utc": "2026-12-23T10:12:00Z"
     }
   ]
 }
