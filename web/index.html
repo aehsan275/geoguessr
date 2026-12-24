@@ -123,6 +123,7 @@
       const data = await res.json();
       document.getElementById("health-info").textContent =
         `Model: ${data.checkpoint} | Pool: ${data.pool_size} rounds | Device: ${data.device}`;
+      return data;
     }
 
     playMap.on("click", (e) => {
@@ -272,7 +273,17 @@
       }
     }
 
-    loadHealth().then(startNewGame);
+    loadHealth().then((health) => {
+      if (health.pool_size >= 5) {
+        startNewGame();
+      } else {
+        document.getElementById("round-label").textContent = "No local round pack";
+        const err = document.getElementById("play-error");
+        err.textContent = "Play vs AI needs a local WebDataset .tar pack (--round-tar). Upload Photo works out of the box.";
+        err.style.display = "block";
+        switchTab("upload");
+      }
+    });
   </script>
 </body>
 </html>

@@ -115,7 +115,7 @@ Audited `instinct_gsv_2m_pro` across all `5,998` combined val images (`acw_val_2
 | `world_gsv_val_3000` (`3,000`) | 4,406.63 | **4,408.73** (`+2.10`) | **22,043.65** | **92.00%** | **125.72 km** |
 | `OSV-5M test_5000` (`5,000`) | 3,403.49 | 3,362.88 | 16,814.40 | 54.72% | 344.06 km |
 
-**Before vs After on Worst Countries (`weakness_audit_p2f.json` → `weakness_audit_p2g.json`):**
+**Before vs After on Worst Countries (`results/instinct/weakness_audit_p2f.json` -> `results/instinct/weakness_audit_p2g.json`):**
 
 | Country | Samples | P2F Score → P2G Score | Delta | P2F Acc → P2G Acc | P2F Mean km → P2G Mean km |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -160,10 +160,11 @@ Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_g
 ## Key Engineering Takeaways
 
 1. **Zoom-GRPO improved the 4B Detective across every RL metric:** On `test_5000`, GRPO raised format compliance from `96.88%` to `99.94%`, raised zoom-box validity from `37.04%` (v2 probe) to `99.29%–100%`, lifted zoom flip rate from `45.30%` to `50.71%` (at 128 steps), and improved ungated hybrid score by `+24.73` points/round (`4,172.37 -> 4,197.10`).
-2. **Stage 1 Instinct remains the strongest primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) edges out even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`, `-1.02` pts/round) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot reliably outperform a 1M-image fine-tuned `SigLIP-SO400M` (`84.56%`).
-3. **Phase 3 architecture decision:** Use Stage 1 Instinct (`21,462.02 / 25,000`) as the primary coordinate predictor and the Zoom-GRPO Detective as the optional visual-clue & `<zoom>` reasoning sidecar.
+2. **Stage 1 Instinct remains the primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) beat even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot match a 1M+ road-trained `SigLIP-SO400M` (`84.56%`).
+3. **Final architecture:** Weight-souped `SigLIP-SO400M` (`P2F + P2G`) paired with 2-Turn Active-Zoom V2 (`CropLoRA` + zero-init residual fusion + GRPO) (`checkpoints/active_zoom_gsv_final/best.pt`, published at `aehsan/geoguessr-active-zoom`), served locally via `serve/web_app.py` and `serve/predict.py`.
 
-## Cloud Spend Summary (Phases 0–2D Stage 1)
+## Final Cloud Spend Summary (Phases 0–4)
 
-- **Live GCP Billing Credits Used (2026-12-21 04:49 EST):** `CA$200.80` (`CA$226.42` remaining of `CA$427.22` Welcome Credit, `53%` left, `CA$0.00` out-of-pocket).
-- **Conservative Spend Ledger (`infra/spend_ledger.json`):** `CA$213.35` against the `CA$400.00` hard cap.
+- **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).
+- **Cloud Resources:** `0` running VMs, `0` persistent disks.
+- **Per-phase ledger:** Tracked in `infra/spend_ledger.json`.

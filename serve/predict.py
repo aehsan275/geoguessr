@@ -11,6 +11,7 @@ from instinct.active_zoom import ZOOM_ACTION_GRID, action_to_box_coords
 from instinct.eval_active_zoom import load_active_zoom_checkpoint
 from instinct.geo_targets import GeocellTable, decode_predictions, load_geocell_table
 from instinct.knn_retrieval import blend_knn_logits
+from serve.hf_weights import DEFAULT_HF_REPO_ID, ensure_local_artifacts
 
 
 def apply_openguessr_hud_crop(im: Image.Image) -> Image.Image:
@@ -92,8 +93,10 @@ def predict_image(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Run single-image Active-Zoom V2 (+ optional FAISS kNN) prediction.")
-    p.add_argument("--checkpoint", type=Path, required=True)
-    p.add_argument("--geocells", type=Path, required=True)
+    p.add_argument("--checkpoint", type=Path, default=None)
+    p.add_argument("--geocells", type=Path, default=None)
+    p.add_argument("--hf-repo", default=DEFAULT_HF_REPO_ID)
+    p.add_argument("--no-download", action="store_true")
     p.add_argument("--image", type=Path, required=True)
     p.add_argument("--hud-crop", action="store_true")
     p.add_argument("--index-dir", type=Path, default=None)
@@ -110,8 +113,14 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parse_args(argv)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
-    table = load_geocell_table(args.geocells)
-    az_model, _ = load_active_zoom_checkpoint(args.checkpoint, device=device)
+    ckpt, geocells = ensure_local_artifacts(
+        args.checkpoint,
+        args.geocells,
+        repo_id=args.hf_repo,
+        auto_download=not args.no_download,
+    )
+    table = load_geocell_table(geocells)
+    az_model, _ = load_active_zoom_checkpoint(ckpt, device=device)
 
     index = None
     meta_gids = None
