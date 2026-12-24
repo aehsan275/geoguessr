@@ -16,6 +16,7 @@ from PIL import Image
 from common.geo import geoguessr_score, haversine_km
 from instinct.eval_active_zoom import load_active_zoom_checkpoint
 from instinct.geo_targets import GeocellTable, load_geocell_table
+from serve.hf_weights import DEFAULT_HF_REPO_ID, ensure_local_artifacts
 from serve.predict import predict_image
 from serve.validate_photo import PhotoValidationError, validate_uploaded_photo
 
@@ -321,7 +322,9 @@ def create_server(state: GeoGuessrWebState, host: str = "127.0.0.1", port: int =
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Run local-only GeoGuessr AI Play & Photo-Guess web app.")
     p.add_argument("--checkpoint", type=Path, default=None)
-    p.add_argument("--geocells", type=Path, default=DEFAULT_GEOCELLS)
+    p.add_argument("--geocells", type=Path, default=None)
+    p.add_argument("--hf-repo", default=DEFAULT_HF_REPO_ID)
+    p.add_argument("--no-download", action="store_true")
     p.add_argument("--round-tar", type=Path, default=DEFAULT_ROUND_TAR)
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -332,9 +335,15 @@ def main(argv: list[str] | None = None) -> None:
     import torch
 
     args = parse_args(argv)
-    ckpt = args.checkpoint or resolve_default_checkpoint()
+    ckpt, geocells = ensure_local_artifacts(
+        args.checkpoint,
+        args.geocells,
+        repo_id=args.hf_repo,
+        auto_download=not args.no_download,
+        candidates=DEFAULT_CHECKPOINT_CANDIDATES,
+    )
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
-    table = load_geocell_table(args.geocells)
+    table = load_geocell_table(geocells)
     az_model, _ = load_active_zoom_checkpoint(ckpt, device=device)
 
     state = GeoGuessrWebState(

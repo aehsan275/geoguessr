@@ -1,0 +1,8 @@
+huggingface-hub
+numpy
+pandas
+pillow
+pyarrow
+timm
+torch
+torchvision
