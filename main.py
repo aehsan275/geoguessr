@@ -10,6 +10,7 @@ COMMANDS = {
     "smoke": "instinct.smoke_test",
     "train-instinct": "instinct.train_instinct",
     "eval-instinct": "instinct.infer_candidates",
+    "eval-ensemble": "instinct.ensemble",
     "train-active-zoom": "instinct.train_active_zoom",
     "eval-active-zoom": "instinct.eval_active_zoom",
     "model-soup": "instinct.model_soup",

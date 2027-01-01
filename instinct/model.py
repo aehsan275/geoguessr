@@ -8,6 +8,7 @@ DEFAULT_BACKBONE = "vit_so400m_patch14_siglip_384"
 @dataclass
 class InstinctConfig:
     backbone_name: str = DEFAULT_BACKBONE
+    image_size: int = 384
     num_geocells: int = 5000
     num_countries: int = 222
     dropout: float = 0.1
