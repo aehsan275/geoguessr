@@ -1,9 +1,11 @@
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 import hashlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import tarfile
 import time
@@ -254,6 +256,29 @@ def _encode_jpeg(img: Image.Image, quality: int = 88) -> bytes:
     return buf.getvalue()
 
 
+def _project_pano_worker(args: tuple[bytes, list[int], float, int, int]) -> list[tuple[int, bytes]]:
+    jpg_in, yaw_list, fov_deg, out_size, jpeg_quality = args
+    try:
+        with Image.open(io.BytesIO(jpg_in)) as erp:
+            if erp.width < 512 or erp.height < 256:
+                return []
+            erp_rgb = erp.convert("RGB")
+            results: list[tuple[int, bytes]] = []
+            for yaw in yaw_list:
+                rect = erp_to_rectilinear(
+                    erp_rgb,
+                    yaw_deg=float(yaw),
+                    pitch_deg=0.0,
+                    fov_deg=fov_deg,
+                    out_w=out_size,
+                    out_h=out_size,
+                )
+                results.append((int(yaw), _encode_jpeg(rect, quality=jpeg_quality)))
+            return results
+    except Exception:
+        return []
+
+
 def pack_blalexa_splits(
     geocells_path: Path,
     out_dir: Path,
@@ -272,11 +297,13 @@ def pack_blalexa_splits(
     max_shards: int = 0,
     max_wall_minutes: int = 0,
     seed: int = 42,
+    workers: int = 0,
     extra_val_tars: list[Path] | None = None,
     load_hf_gsv_vals: bool = True,
 ) -> dict:
     """Download `blalexa` 360° panos, project rectilinear views, and write leak-free WebDataset tars."""
     t0 = time.perf_counter()
+    num_workers = max(1, int(workers) if int(workers) > 0 else (os.cpu_count() or 1))
     out_dir.mkdir(parents=True, exist_ok=True)
     train_dir = out_dir / "train"
     oof_dir = out_dir / "oof"
@@ -332,36 +359,23 @@ def pack_blalexa_splits(
     train_rr = 0
     oof_rr = 0
 
-    def _write_pano_views(
+    def _write_projected_views(
         tar_obj: tarfile.TarFile,
-        raw_img_cell: object,
+        views: list[tuple[int, bytes]],
         meta_base: dict,
     ) -> int:
-        jpg_in = extract_jpeg_bytes(raw_img_cell)
-        if jpg_in is None:
-            return 0
-        try:
-            with Image.open(io.BytesIO(jpg_in)) as erp:
-                if erp.width < 512 or erp.height < 256:
-                    return 0
-                erp_rgb = erp.convert("RGB")
-                written_local = 0
-                for yaw in yaw_list:
-                    rect = erp_to_rectilinear(
-                        erp_rgb, yaw_deg=float(yaw), pitch_deg=0.0, fov_deg=fov_deg, out_w=out_size, out_h=out_size
-                    )
-                    jpg_out = _encode_jpeg(rect, quality=jpeg_quality)
-                    sid = f"{meta_base['id']}_h{yaw}"
-                    meta = dict(meta_base)
-                    meta["id"] = sid
-                    meta["heading_deg"] = int(yaw)
-                    _add_bytes_to_tar(tar_obj, f"{sid}.jpg", jpg_out)
-                    _add_bytes_to_tar(tar_obj, f"{sid}.json", json.dumps(meta, separators=(",", ":")).encode("utf-8"))
-                    written_local += 1
-                return written_local
-        except Exception:
-            return 0
+        written_local = 0
+        for yaw, jpg_out in views:
+            sid = f"{meta_base['id']}_h{yaw}"
+            meta = dict(meta_base)
+            meta["id"] = sid
+            meta["heading_deg"] = int(yaw)
+            _add_bytes_to_tar(tar_obj, f"{sid}.jpg", jpg_out)
+            _add_bytes_to_tar(tar_obj, f"{sid}.json", json.dumps(meta, separators=(",", ":")).encode("utf-8"))
+            written_local += 1
+        return written_local
 
+    pool = ProcessPoolExecutor(max_workers=num_workers) if num_workers > 1 else None
     try:
         for shard_idx, pf in enumerate(parquet_files):
             if val_panos >= val_max_panos and oof_panos >= oof_max_panos and train_panos >= train_max_panos:
@@ -391,12 +405,26 @@ def pack_blalexa_splits(
                 clean_df["country_code"].tolist(),
             )
             perm = rng.permutation(len(clean_df))
+            pending: list[tuple[str, str, dict, tuple[bytes, list[int], float, int, int]]] = []
+            rem_val = max(0, val_max_panos - val_panos)
+            rem_oof = max(0, oof_max_panos - oof_panos)
+            rem_train = max(0, train_max_panos - train_panos)
+
             for i in perm:
                 row = clean_df.iloc[int(i)]
                 pid = str(row["panoid"]).strip()
                 if not pid:
                     continue
                 bucket = assign_blalexa_bucket(pid)
+                if bucket == "val" and rem_val <= 0:
+                    continue
+                if bucket == "oof" and rem_oof <= 0:
+                    continue
+                if bucket == "train" and rem_train <= 0:
+                    continue
+                jpg_in = extract_jpeg_bytes(row["image"])
+                if jpg_in is None:
+                    continue
                 meta_base = {
                     "id": f"blalexa_{pid}".replace("/", "_"),
                     "latitude": float(row["latitude"]),
@@ -410,39 +438,61 @@ def pack_blalexa_splits(
                     "date": str(row["date"]),
                     "source": "blalexa_gsv",
                 }
-                if bucket == "val" and val_panos < val_max_panos:
-                    cnt = _write_pano_views(val_tar, row["image"], meta_base)
-                    if cnt > 0:
-                        val_panos += 1
-                        val_frames += cnt
-                        blalexa_val_panoids_set.add(pid)
-                        all_val_panoids.add(pid)
-                        all_val_lats = np.append(all_val_lats, float(row["latitude"]))
-                        all_val_lons = np.append(all_val_lons, float(row["longitude"]))
-                        _, ext_val_tree = build_val_exclusion_index(all_val_lats, all_val_lons, list(all_val_panoids))
-                elif bucket == "oof" and oof_panos < oof_max_panos:
-                    cnt = _write_pano_views(oof_tars[oof_rr], row["image"], meta_base)
-                    if cnt > 0:
-                        oof_panos += 1
-                        oof_frames += cnt
-                        oof_panoids_set.add(pid)
-                        oof_rr = (oof_rr + 1) % num_oof_shards
-                elif bucket == "train" and train_panos < train_max_panos:
-                    cnt = _write_pano_views(train_tars[train_rr], row["image"], meta_base)
-                    if cnt > 0:
-                        train_panos += 1
-                        train_frames += cnt
-                        train_panoids_set.add(pid)
-                        train_rr = (train_rr + 1) % num_train_shards
+                pending.append((bucket, pid, meta_base, (jpg_in, yaw_list, fov_deg, out_size, jpeg_quality)))
+                if bucket == "val":
+                    rem_val -= 1
+                elif bucket == "oof":
+                    rem_oof -= 1
+                else:
+                    rem_train -= 1
+
+            if not pending:
+                continue
+            worker_args = [item[3] for item in pending]
+            if pool is not None:
+                projected_list = list(pool.map(_project_pano_worker, worker_args, chunksize=4))
+            else:
+                projected_list = [_project_pano_worker(wa) for wa in worker_args]
+
+            added_val = False
+            for (bucket, pid, meta_base, _), views in zip(pending, projected_list):
+                if not views:
+                    continue
+                if bucket == "val":
+                    cnt = _write_projected_views(val_tar, views, meta_base)
+                    val_panos += 1
+                    val_frames += cnt
+                    blalexa_val_panoids_set.add(pid)
+                    all_val_panoids.add(pid)
+                    all_val_lats = np.append(all_val_lats, meta_base["latitude"])
+                    all_val_lons = np.append(all_val_lons, meta_base["longitude"])
+                    added_val = True
+                elif bucket == "oof":
+                    cnt = _write_projected_views(oof_tars[oof_rr], views, meta_base)
+                    oof_panos += 1
+                    oof_frames += cnt
+                    oof_panoids_set.add(pid)
+                    oof_rr = (oof_rr + 1) % num_oof_shards
+                else:
+                    cnt = _write_projected_views(train_tars[train_rr], views, meta_base)
+                    train_panos += 1
+                    train_frames += cnt
+                    train_panoids_set.add(pid)
+                    train_rr = (train_rr + 1) % num_train_shards
+
+            if added_val:
+                _, ext_val_tree = build_val_exclusion_index(all_val_lats, all_val_lons, list(all_val_panoids))
 
             if (shard_idx + 1) % 5 == 0 or shard_idx == 0:
                 print(
                     f"[blalexa] {shard_idx + 1}/{len(parquet_files)} shards | "
                     f"val={val_panos}/{val_max_panos} oof={oof_panos}/{oof_max_panos} "
-                    f"train={train_panos}/{train_max_panos} ({time.perf_counter() - t0:.0f}s)",
+                    f"train={train_panos}/{train_max_panos} workers={num_workers} ({time.perf_counter() - t0:.0f}s)",
                     flush=True,
                 )
     finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
         val_tar.close()
         for t in train_tars:
             t.close()
@@ -504,6 +554,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-shards", type=int, default=0)
     p.add_argument("--max-wall-minutes", type=int, default=0)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--workers", type=int, default=0)
     p.add_argument("--skip-hf-gsv-vals", action="store_true")
     p.add_argument("--extra-val-tar", type=Path, action="append", default=[])
     return p.parse_args(argv)
@@ -528,6 +579,7 @@ def main(argv: list[str] | None = None) -> None:
         max_shards=args.max_shards,
         max_wall_minutes=args.max_wall_minutes,
         seed=args.seed,
+        workers=args.workers,
         extra_val_tars=args.extra_val_tar,
         load_hf_gsv_vals=not args.skip_hf_gsv_vals,
     )
