@@ -107,3 +107,46 @@ def test_geocell_assigner_matches_assign_geocells(tmp_path):
     np.testing.assert_allclose(
         dlon, np.clip(expected["dlon"].to_numpy(), -OFFSET_DLON_CLIP, OFFSET_DLON_CLIP), atol=1e-5
     )
+
+
+def test_decode_predictions_bayes_optimal_cluster_vs_peak(tmp_path):
+    p = tmp_path / "geocells.parquet"
+    df = pd.DataFrame(
+        {
+            "geocell_id": [0, 1, 2, 3, 4],
+            "country_iso2": ["CA", "CA", "CA", "CA", "JP"],
+            "region_name": ["G0", "G1", "G2", "G3", "Tokyo"],
+            "centroid_lat": [43.5, 43.8, 43.2, 44.0, 35.68],
+            "centroid_lon": [-80.5, -79.4, -79.8, -80.1, 139.77],
+            "train_count": [100, 100, 100, 100, 100],
+            "radius_p90_km": [10.0] * 5,
+        }
+    )
+    df.to_parquet(p, index=False)
+    table = load_geocell_table(p)
+
+    # Raw argmax peak is JP (0.25), but 4 nearby CA cells sum to 0.60 mass.
+    probs = np.array(
+        [
+            [0.15, 0.15, 0.15, 0.15, 0.25],
+            [0.99, 0.0025, 0.0025, 0.0025, 0.0025],
+        ],
+        dtype=np.float64,
+    )
+    offsets = np.array([[0.0, 0.0], [0.25, -0.35]], dtype=np.float64)
+
+    arg_dec = decode_predictions(probs, offsets, table, top_k=5, mode="argmax")
+    bay_dec = decode_predictions(probs, offsets, table, top_k=5, mode="bayes")
+
+    assert arg_dec[0]["pred_country_iso2"] == "JP"
+    assert bay_dec[0]["pred_country_iso2"] == "CA"
+    assert "expected_score_5000" in bay_dec[0]
+    assert bay_dec[0]["top5"][0]["country_iso2"] == "JP"
+
+    # Pinpoint 99% case preserves exact top-1 offset coordinate.
+    assert bay_dec[1]["pred_country_iso2"] == "CA"
+    assert bay_dec[1]["pred_lat"] == pytest.approx(43.5 + 0.25, abs=0.05)
+    assert bay_dec[1]["pred_lon"] == pytest.approx(-80.5 - 0.35, abs=0.05)
+
+    with pytest.raises(ValueError, match="Unknown decode mode"):
+        decode_predictions(probs, offsets, table, mode="invalid")

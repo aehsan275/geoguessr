@@ -49,8 +49,14 @@ def _crop_box_to_tensor(pil_img, box: ZoomBox, image_size: int = SIGLIP_IMAGE_SI
     return transform_image(crop_pil, train=False, size=image_size)
 
 
-def _decode_mode_preds(probs: np.ndarray, offsets: np.ndarray, metas: list[dict], table: GeocellTable) -> tuple[list[dict], list[float]]:
-    decoded = decode_predictions(probs, offsets, table, top_k=5)
+def _decode_mode_preds(
+    probs: np.ndarray,
+    offsets: np.ndarray,
+    metas: list[dict],
+    table: GeocellTable,
+    decode_mode: str = "argmax",
+) -> tuple[list[dict], list[float]]:
+    decoded = decode_predictions(probs, offsets, table, top_k=5, mode=decode_mode)
     preds, scores = [], []
     for pred, meta in zip(decoded, metas):
         t_lat, t_lon = float(meta["latitude"]), float(meta["longitude"])
@@ -74,9 +80,14 @@ def evaluate_active_zoom_on_tar(
     seed: int = 42,
     max_samples: int = 0,
     image_size: int = SIGLIP_IMAGE_SIZE,
+    decode_mode: str = "argmax",
+    temperature: float = 1.0,
 ) -> dict:
     """Evaluate overview, random_crop, salient_crop, and policy modes on native-res shards."""
     import torch
+
+    if temperature <= 0.0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
 
     was_training = az_model.training
     az_model.eval()
@@ -104,9 +115,12 @@ def evaluate_active_zoom_on_tar(
             ov_out = az_model.encode_overview(ov_t)
             p_logits = az_model.policy_logits(ov_out["patch_tokens"], ov_out["geocell_logits"])
 
-        ov_probs = torch.softmax(ov_out["geocell_logits"].float(), dim=-1).cpu().numpy()
+        ov_logits_f = ov_out["geocell_logits"].float()
+        if temperature != 1.0:
+            ov_logits_f = ov_logits_f / float(temperature)
+        ov_probs = torch.softmax(ov_logits_f, dim=-1).cpu().numpy()
         ov_offsets = ov_out["offsets"].float().cpu().numpy()
-        ov_preds, ov_sc = _decode_mode_preds(ov_probs, ov_offsets, batch_metas, table)
+        ov_preds, ov_sc = _decode_mode_preds(ov_probs, ov_offsets, batch_metas, table, decode_mode=decode_mode)
 
         for meta in batch_metas:
             true_lats.append(float(meta["latitude"]))
@@ -158,7 +172,10 @@ def evaluate_active_zoom_on_tar(
                 sub_h_ov = ov_out["h_ov"][zoom_idx]
                 with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                     fused = az_model.step_fuse(sub_h_ov, crop_t, box_coords, z_mask)
-                z_probs = torch.softmax(fused["geocell_logits"].float(), dim=-1).cpu().numpy()
+                z_logits_f = fused["geocell_logits"].float()
+                if temperature != 1.0:
+                    z_logits_f = z_logits_f / float(temperature)
+                z_probs = torch.softmax(z_logits_f, dim=-1).cpu().numpy()
                 z_offsets = fused["offsets"].float().cpu().numpy()
 
                 if num_turns >= 2:
@@ -197,7 +214,10 @@ def evaluate_active_zoom_on_tar(
                         mask2_t = torch.ones(len(t2_local), dtype=torch.float32, device=device)
                         with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                             fused2 = az_model.step_fuse(fused["h_fused"][t2_local], crop2_t, coords2_t, mask2_t)
-                        z2_probs = torch.softmax(fused2["geocell_logits"].float(), dim=-1).cpu().numpy()
+                        z2_logits_f = fused2["geocell_logits"].float()
+                        if temperature != 1.0:
+                            z2_logits_f = z2_logits_f / float(temperature)
+                        z2_probs = torch.softmax(z2_logits_f, dim=-1).cpu().numpy()
                         z2_offsets = fused2["offsets"].float().cpu().numpy()
                         for idx2, local_k in enumerate(t2_local):
                             orig_i = zoom_idx[local_k]
@@ -209,7 +229,7 @@ def evaluate_active_zoom_on_tar(
                     probs_out[orig_i] = z_probs[local_k]
                     offsets_out[orig_i] = z_offsets[local_k]
 
-            m_preds, m_sc = _decode_mode_preds(probs_out, offsets_out, batch_metas, table)
+            m_preds, m_sc = _decode_mode_preds(probs_out, offsets_out, batch_metas, table, decode_mode=decode_mode)
             mode_preds[mode].extend(m_preds)
             mode_scores[mode].extend(m_sc)
             if mode == "policy":
@@ -263,6 +283,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--max-samples", type=int, default=0)
+    parser.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
+    parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-metrics", type=Path, default=None)
@@ -288,6 +310,8 @@ def main(argv: list[str] | None = None) -> None:
         device=target_device,
         seed=args.seed,
         max_samples=args.max_samples,
+        decode_mode=args.decode_mode,
+        temperature=args.temperature,
     )
     if args.out_metrics is not None:
         args.out_metrics.parent.mkdir(parents=True, exist_ok=True)

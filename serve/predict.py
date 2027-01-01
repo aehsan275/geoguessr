@@ -33,9 +33,14 @@ def predict_image(
     knn_tau_sim: float = 0.1,
     knn_top_k: int = 16,
     knn_temp: float = 1.0,
+    decode_mode: str = "argmax",
+    temperature: float = 1.0,
 ) -> dict:
     """Run 2-turn Active-Zoom V2 (+ optional FAISS kNN) inference on a single PIL image."""
     import torch
+
+    if temperature <= 0.0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
 
     work_im = apply_openguessr_hud_crop(image.convert("RGB")) if hud_crop else image.convert("RGB")
     ov_t = torch.from_numpy(transform_image(work_im, train=False, size=image_size)).unsqueeze(0).to(device)
@@ -84,9 +89,12 @@ def predict_image(
             probs = np.exp(blended_logp)
             probs /= np.maximum(probs.sum(axis=1, keepdims=True), 1e-12)
         else:
-            probs = torch.softmax(logits.float(), dim=-1).cpu().numpy()
+            logits_f = logits.float()
+            if temperature != 1.0:
+                logits_f = logits_f / float(temperature)
+            probs = torch.softmax(logits_f, dim=-1).cpu().numpy()
 
-    dec = decode_predictions(probs, off_np, table, top_k=5)[0]
+    dec = decode_predictions(probs, off_np, table, top_k=5, mode=decode_mode)[0]
     dec["actions"] = actions
     return dec
 
@@ -104,6 +112,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--knn-tau-sim", type=float, default=0.1)
     p.add_argument("--knn-top-k", type=int, default=16)
     p.add_argument("--knn-temp", type=float, default=1.0)
+    p.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
+    p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     return p.parse_args(argv)
 
@@ -144,6 +154,8 @@ def main(argv: list[str] | None = None) -> None:
             knn_tau_sim=args.knn_tau_sim,
             knn_top_k=args.knn_top_k,
             knn_temp=args.knn_temp,
+            decode_mode=args.decode_mode,
+            temperature=args.temperature,
         )
     print(json.dumps(res, indent=2), flush=True)
 
