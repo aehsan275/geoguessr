@@ -1,0 +1,30 @@
+{
+  "repo_id": "blalexa/google-streetview-panoramas-geotagged",
+  "geocells_path": "data/splits/geocells_12k.parquet",
+  "out_size": 1024,
+  "fov_deg": 90.0,
+  "headings": [
+    0,
+    90,
+    180,
+    270
+  ],
+  "jpeg_quality": 88,
+  "val_panos": 0,
+  "val_frames": 0,
+  "oof_panos": 4064,
+  "oof_frames": 16256,
+  "train_panos": 34564,
+  "train_frames": 138256,
+  "panoid_overlap_train_val": 0,
+  "panoid_overlap_train_oof": 0,
+  "panoid_overlap_oof_val": 0,
+  "dropped_panoid_total": 750,
+  "dropped_spatial_total": 1128,
+  "min_val_km_threshold": 1.0,
+  "min_val_km_verified": 1.0,
+  "num_train_shards_written": 70,
+  "num_oof_shards_written": 9,
+  "frames_per_shard": 2000,
+  "elapsed_s": 5710.85
+}

@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 334.0199,
+  "total_cad": 334.4029,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -470,6 +470,13 @@
       "elapsed_seconds": 840.0,
       "cost_cad": 0.7455,
       "timestamp_utc": "2027-01-01T09:56:14Z"
+    },
+    {
+      "label": "p6b-blalexa-stream-1024",
+      "machine_type": "e2-standard-8",
+      "elapsed_seconds": 5711.0,
+      "cost_cad": 0.383,
+      "timestamp_utc": "2027-01-01T11:46:09Z"
     }
   ]
 }
