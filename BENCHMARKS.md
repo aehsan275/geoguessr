@@ -185,6 +185,16 @@ Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_g
 
 *(Raw JSON: `results/instinct/p6a_blalexa_val3000_baseline.json`. Even before retraining, Active-Zoom RL adds `+13.21/rd` (`+66.1/25k`) on `1024×1024` frames under `argmax` — 2×–4× the delta on `512×512` — and Bayes decoding `T=0.85` lifts `blalexa_val_3000` by **`+250.7/25k`**.)*
 
+### Step 2: `SigLIP-2-SO400M-512` (0.9 Epoch on Mixed GSV + `138k` `blalexa` `1024×1024`) + 2-Backbone Ensemble
+
+| Split | Phase 2H Baseline (`argmax`) | Step 1A (`SigLIP-1-384` + Bayes) | Standalone `SigLIP-2-512` (0.9 ep) | **Step 2 Ensemble (`S1-384 + S2-512`)** | **Total `Δ` vs Baseline / 25k** | Ensemble Med / Mean km | Top-5 Country |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `acw_val_2998` (`2,998`) | 4,464.06 (`22,320.3`) | 4,493.97 (`22,469.9`) | 4,388.52 (`21,942.6`) | **4,501.11 (`22,505.6`)** (`wb=0.40, T=0.70`) | **+185.3** | **104.79** / **334.94 km** | **94.06%** |
+| `world_gsv_val_3000` (`3,000`) | 4,426.10 (`22,130.5`) | 4,454.19 (`22,271.0`) | 4,322.80 (`21,614.0`) | **4,468.43 (`22,342.1`)** (`wb=0.40, T=0.70`) | **+211.6** | **119.98** / **334.68 km** | **96.13%** |
+| **`blalexa_val_3000` (`3,000`, `1024px`)** | 4,351.28 (`21,756.4`) | 4,401.42 (`22,007.1`) | 4,533.49 (`22,667.5`) | **4,571.58 (`22,857.9`)** (`wb=0.50, T=1.00`) | **+1,101.5** | **86.24** / **295.87 km** | **88.93%** |
+
+*(Raw JSONs: `results/instinct/p6b_ensemble_acw2998.json`, `results/instinct/p6b_ensemble_world3000.json`, `results/instinct/p6b_ensemble_blalexa3000.json`. Note `blalexa` `wb=0.50, T=0.85` hit `4,568.78` (`22,843.9/25k`) with **`83.36 km` median** and **`80.60%` top-1 country** (+6.93 pp vs baseline). All-time highs across ALL 3 held-out splits!)*
+
 ## Final Cloud Spend Summary (Phases 0–4)
 
 - **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).
