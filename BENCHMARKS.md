@@ -175,6 +175,16 @@ Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_g
 
 *(Raw JSON: `results/instinct/p6a_bayes_decode_ablation.json`. At `T=0.85`, `ACW recall@200km` jumped `68.55% → 72.08%` (`+3.53 pp`) and mean error dropped `371.84 → 348.82 km` (`-23.0 km`). On `World GSV` at `T=0.70`, `recall@200km` jumped `64.30% → 67.43%` (`+3.13 pp`) and median error dropped `123.12 → 118.40 km` (`-4.72 km`).)*
 
+### High-Res `blalexa_val_3000` (`1024×1024`, 3,000 Held-Out Google Street View Panoramas — Before Retraining)
+
+| Config (`active_zoom_gsv_final/best.pt`) | Overview / 5k (`Est / 25k`) | Policy / 5k (`Est / 25k`) | `Δ Policy vs Ov` | `Δ Bayes vs Argmax` / 25k | Overview Med km | Country Acc (Ov) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Baseline (`argmax`, `T=1.0`) | 4,351.28 (`21,756.4`) | 4,364.49 (`21,822.4`) | **+13.21 / rd** | — | 94.52 km | 73.67% |
+| **Bayes (`T=0.85`, `M=128`, default)** | **4,401.42** (**`22,007.1`**) | **4,403.17** (**`22,015.9`**) | +1.75 / rd | **+250.7** (ov) / **+193.4** (pol) | 95.72 km | 73.07% |
+| Bayes (`T=0.70`, `M=128`) | 4,397.54 (`21,987.7`) | 4,400.49 (`22,002.5`) | +2.95 / rd | +231.3 (ov) / +180.0 (pol) | **93.73 km** | 73.43% |
+
+*(Raw JSON: `results/instinct/p6a_blalexa_val3000_baseline.json`. Even before retraining, Active-Zoom RL adds `+13.21/rd` (`+66.1/25k`) on `1024×1024` frames under `argmax` — 2×–4× the delta on `512×512` — and Bayes decoding `T=0.85` lifts `blalexa_val_3000` by **`+250.7/25k`**.)*
+
 ## Final Cloud Spend Summary (Phases 0–4)
 
 - **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).

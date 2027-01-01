@@ -1,0 +1,118 @@
+{
+  "split": "blalexa_val_3000.tar",
+  "resolution": "1024x1024",
+  "checkpoint": "active_zoom_gsv_final/best.pt",
+  "configs": {
+    "argmax_T1.0": {
+      "count": 3000,
+      "modes": {
+        "overview": {
+          "count": 3000,
+          "mean_score_5000": 4351.28,
+          "mean_score_25000": 21756.38,
+          "median_km": 94.52,
+          "mean_km": 579.18,
+          "country_acc": 0.7367,
+          "recall_25km": 0.1873,
+          "recall_200km": 0.677,
+          "recall_750km": 0.8913,
+          "top5_country_acc": 0.8277,
+          "top5_min_km_median": 51.67,
+          "contested_frac": 0.9833
+        },
+        "policy": {
+          "count": 3000,
+          "mean_score_5000": 4364.49,
+          "mean_score_25000": 21822.43,
+          "median_km": 95.71,
+          "mean_km": 575.33,
+          "country_acc": 0.731,
+          "recall_25km": 0.1703,
+          "recall_200km": 0.6777,
+          "recall_750km": 0.896,
+          "top5_country_acc": 0.824,
+          "top5_min_km_median": 54.93,
+          "contested_frac": 0.9847
+        }
+      },
+      "policy_zoom_rate": 1.0,
+      "policy_turn2_zoom_rate": 1.0,
+      "policy_zoom_help_rate": 0.487,
+      "delta_policy_vs_overview": 13.21
+    },
+    "bayes_T0.85": {
+      "count": 3000,
+      "modes": {
+        "overview": {
+          "count": 3000,
+          "mean_score_5000": 4401.42,
+          "mean_score_25000": 22007.11,
+          "median_km": 95.72,
+          "mean_km": 541.25,
+          "country_acc": 0.7307,
+          "recall_25km": 0.1353,
+          "recall_200km": 0.7153,
+          "recall_750km": 0.9093,
+          "top5_country_acc": 0.8277,
+          "top5_min_km_median": 51.67,
+          "contested_frac": 0.9727
+        },
+        "policy": {
+          "count": 3000,
+          "mean_score_5000": 4403.17,
+          "mean_score_25000": 22015.85,
+          "median_km": 101.49,
+          "mean_km": 518.06,
+          "country_acc": 0.71,
+          "recall_25km": 0.1203,
+          "recall_200km": 0.7017,
+          "recall_750km": 0.912,
+          "top5_country_acc": 0.824,
+          "top5_min_km_median": 54.93,
+          "contested_frac": 0.9777
+        }
+      },
+      "policy_zoom_rate": 1.0,
+      "policy_turn2_zoom_rate": 1.0,
+      "policy_zoom_help_rate": 0.401,
+      "delta_policy_vs_overview": 1.75
+    },
+    "bayes_T0.70": {
+      "count": 3000,
+      "modes": {
+        "overview": {
+          "count": 3000,
+          "mean_score_5000": 4397.54,
+          "mean_score_25000": 21987.71,
+          "median_km": 93.73,
+          "mean_km": 539.23,
+          "country_acc": 0.7343,
+          "recall_25km": 0.145,
+          "recall_200km": 0.7137,
+          "recall_750km": 0.9073,
+          "top5_country_acc": 0.8277,
+          "top5_min_km_median": 51.67,
+          "contested_frac": 0.9573
+        },
+        "policy": {
+          "count": 3000,
+          "mean_score_5000": 4400.49,
+          "mean_score_25000": 22002.45,
+          "median_km": 99.91,
+          "mean_km": 530.5,
+          "country_acc": 0.7163,
+          "recall_25km": 0.1307,
+          "recall_200km": 0.7023,
+          "recall_750km": 0.9097,
+          "top5_country_acc": 0.824,
+          "top5_min_km_median": 54.93,
+          "contested_frac": 0.9713
+        }
+      },
+      "policy_zoom_rate": 1.0,
+      "policy_turn2_zoom_rate": 1.0,
+      "policy_zoom_help_rate": 0.41,
+      "delta_policy_vs_overview": 2.95
+    }
+  }
+}
