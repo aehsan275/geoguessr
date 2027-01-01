@@ -8,6 +8,7 @@ from common.geo import EARTH_RADIUS_KM, latlon_to_xyz
 
 OFFSET_DLAT_CLIP = 2.0
 OFFSET_DLON_CLIP = 3.0
+GEOGUESSR_SCORE_SCALE_KM = 1492.7
 
 
 @dataclass(frozen=True)
@@ -149,13 +150,93 @@ class GeocellAssigner:
         return assigned, dlat, dlon
 
 
+def _xyz_to_latlon_scalar(xyz: np.ndarray) -> tuple[float, float]:
+    norm = float(np.linalg.norm(xyz))
+    if norm <= 1e-12:
+        return 0.0, 0.0
+    u = xyz / norm
+    lat = float(np.rad2deg(np.arcsin(np.clip(u[2], -1.0, 1.0))))
+    lon = float(np.rad2deg(np.arctan2(u[1], u[0])))
+    return lat, lon
+
+
+def decode_bayes_optimal_coord(
+    row_probs: np.ndarray,
+    dlat: float,
+    dlon: float,
+    table: GeocellTable,
+    top_m: int = 128,
+    score_scale_km: float = GEOGUESSR_SCORE_SCALE_KM,
+    refine_steps: int = 3,
+) -> tuple[float, float, int, float]:
+    """Choose the spherical coordinate maximizing E[5000 * exp(-d / score_scale_km)] over top-M cells."""
+    p = np.asarray(row_probs, dtype=np.float64)
+    m = max(1, min(int(top_m), table.num_geocells))
+    if m < table.num_geocells:
+        idx_m = np.argpartition(-p, kth=m - 1)[:m]
+        idx_m = idx_m[np.argsort(-p[idx_m])]
+    else:
+        idx_m = np.argsort(-p)[:m]
+
+    top1_gid = int(idx_m[0])
+    top1_lat = float(np.clip(table.centroid_lats[top1_gid] + dlat, -90.0, 90.0))
+    top1_lon = float(((table.centroid_lons[top1_gid] + dlon + 180.0) % 360.0) - 180.0)
+
+    lats_m = table.centroid_lats[idx_m].astype(np.float64).copy()
+    lons_m = table.centroid_lons[idx_m].astype(np.float64).copy()
+    lats_m[0] = top1_lat
+    lons_m[0] = top1_lon
+
+    xyz_m = np.column_stack(latlon_to_xyz(lats_m, lons_m)).astype(np.float64)
+    w_m = np.clip(p[idx_m], 0.0, None)
+    w_sum = float(w_m.sum())
+    if w_sum <= 1e-12:
+        return top1_lat, top1_lon, top1_gid, 5000.0
+    w_m /= w_sum
+
+    dots = np.clip(xyz_m @ xyz_m.T, -1.0, 1.0)
+    dists = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip((1.0 - dots) * 0.5, 0.0, 1.0)))
+    exp_scores = (np.exp(-dists / float(score_scale_km)) @ w_m) * 5000.0
+    best_i = int(np.argmax(exp_scores))
+    y_cur = xyz_m[best_i].copy()
+    best_score = float(exp_scores[best_i])
+
+    for _ in range(max(0, int(refine_steps))):
+        d_dots = np.clip(xyz_m @ y_cur, -1.0, 1.0)
+        d_cur = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip((1.0 - d_dots) * 0.5, 0.0, 1.0)))
+        u_w = w_m * np.exp(-d_cur / float(score_scale_km)) / np.maximum(d_cur, 25.0)
+        prop = u_w @ xyz_m
+        p_norm = float(np.linalg.norm(prop))
+        if p_norm <= 1e-12:
+            break
+        y_prop = prop / p_norm
+        p_dots = np.clip(xyz_m @ y_prop, -1.0, 1.0)
+        d_prop = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip((1.0 - p_dots) * 0.5, 0.0, 1.0)))
+        prop_score = float((np.exp(-d_prop / float(score_scale_km)) @ w_m) * 5000.0)
+        if prop_score > best_score + 1e-6:
+            y_cur = y_prop
+            best_score = prop_score
+        else:
+            break
+
+    final_dots = np.clip(xyz_m @ y_cur, -1.0, 1.0)
+    best_gid = int(idx_m[int(np.argmax(final_dots))])
+    lat_out, lon_out = _xyz_to_latlon_scalar(y_cur)
+    return lat_out, lon_out, best_gid, round(best_score, 2)
+
+
 def decode_predictions(
     probs: np.ndarray,
     offsets: np.ndarray,
     table: GeocellTable,
     top_k: int = 5,
+    mode: str = "argmax",
+    bayes_top_m: int = 128,
+    score_scale_km: float = GEOGUESSR_SCORE_SCALE_KM,
 ) -> list[dict]:
     """Decode geocell probabilities `(B, C)` and offsets `(B, 2)` into top-k candidates."""
+    if mode not in ("argmax", "bayes"):
+        raise ValueError(f"Unknown decode mode {mode!r}; expected 'argmax' or 'bayes'")
     probs_arr = np.asarray(probs, dtype=np.float64)
     offsets_arr = np.asarray(offsets, dtype=np.float64)
     if probs_arr.ndim != 2 or offsets_arr.ndim != 2 or probs_arr.shape[0] != offsets_arr.shape[0]:
@@ -196,14 +277,35 @@ def decode_predictions(
             )
 
         best = top_list[0]
-        results.append(
-            {
-                "pred_geocell_id": best["geocell_id"],
-                "pred_country_iso2": best["country_iso2"],
-                "pred_lat": best["lat"],
-                "pred_lon": best["lon"],
-                "top1_confidence": best["confidence"],
-                "top5": top_list,
-            }
-        )
+        if mode == "bayes":
+            b_lat, b_lon, b_gid, exp_score = decode_bayes_optimal_coord(
+                row_probs,
+                dlat,
+                dlon,
+                table,
+                top_m=bayes_top_m,
+                score_scale_km=score_scale_km,
+            )
+            results.append(
+                {
+                    "pred_geocell_id": b_gid,
+                    "pred_country_iso2": table.country_iso2[b_gid],
+                    "pred_lat": round(b_lat, 5),
+                    "pred_lon": round(b_lon, 5),
+                    "top1_confidence": best["confidence"],
+                    "expected_score_5000": exp_score,
+                    "top5": top_list,
+                }
+            )
+        else:
+            results.append(
+                {
+                    "pred_geocell_id": best["geocell_id"],
+                    "pred_country_iso2": best["country_iso2"],
+                    "pred_lat": best["lat"],
+                    "pred_lon": best["lon"],
+                    "top1_confidence": best["confidence"],
+                    "top5": top_list,
+                }
+            )
     return results

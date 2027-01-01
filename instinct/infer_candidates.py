@@ -29,10 +29,14 @@ def evaluate_model_on_tar(
     num_workers: int = 4,
     device: str = "cuda",
     top_k: int = 5,
+    decode_mode: str = "argmax",
+    temperature: float = 1.0,
 ) -> tuple[dict, list[dict]]:
     """Run inference on packed `.tar` shards and return `(metrics, candidate_records)`."""
     import torch
 
+    if temperature <= 0.0:
+        raise ValueError(f"temperature must be positive, got {temperature}")
     loader = make_torch_dataloader(tar_paths, batch_size=batch_size, train=False, num_workers=num_workers)
     was_training = model.training
     model.eval()
@@ -48,9 +52,12 @@ def evaluate_model_on_tar(
             imgs = batch["images"].to(device, non_blocking=(device == "cuda"))
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 outputs = model(imgs)
-            probs = torch.softmax(outputs["geocell_logits"].float(), dim=-1).cpu().numpy()
+            logits_f = outputs["geocell_logits"].float()
+            if temperature != 1.0:
+                logits_f = logits_f / float(temperature)
+            probs = torch.softmax(logits_f, dim=-1).cpu().numpy()
             offsets = outputs["offsets"].float().cpu().numpy()
-            decoded = decode_predictions(probs, offsets, table, top_k=top_k)
+            decoded = decode_predictions(probs, offsets, table, top_k=top_k, mode=decode_mode)
 
             for i, pred in enumerate(decoded):
                 t_lat = float(batch["lats"][i])
@@ -87,6 +94,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
+    parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--out-metrics", type=Path, default=None)
     parser.add_argument("--out-candidates", type=Path, default=None)
@@ -116,6 +125,8 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         device=target_device,
+        decode_mode=args.decode_mode,
+        temperature=args.temperature,
     )
     if args.out_metrics is not None:
         args.out_metrics.parent.mkdir(parents=True, exist_ok=True)
