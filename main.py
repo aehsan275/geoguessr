@@ -6,6 +6,7 @@ COMMANDS = {
     "geocells": "data.build_geocells",
     "pack": "data.pack_images",
     "pack-gsv": "data.pack_gsv",
+    "pack-blalexa": "data.pack_blalexa",
     "smoke": "instinct.smoke_test",
     "train-instinct": "instinct.train_instinct",
     "eval-instinct": "instinct.infer_candidates",
