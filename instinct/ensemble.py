@@ -50,13 +50,18 @@ def blend_ensemble_probs(
 def _load_stage1_from_checkpoint(ckpt_path: Path, device: str):
     import torch
 
+    from instinct.eval_active_zoom import load_active_zoom_checkpoint
+
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     cfg = InstinctConfig.from_dict(ckpt["config"])
+    if "active_zoom_model" in ckpt:
+        az_model, _ = load_active_zoom_checkpoint(ckpt_path, device=device)
+        return az_model, cfg, True
     model = build_instinct_model(cfg, pretrained=False)
     model.load_state_dict(ckpt["model"])
     model.to(device)
     model.eval()
-    return model, cfg
+    return model, cfg, False
 
 
 def collect_model_outputs(
@@ -66,6 +71,7 @@ def collect_model_outputs(
     batch_size: int = 32,
     num_workers: int = 2,
     device: str = "cuda",
+    is_active_zoom: bool = False,
 ) -> dict:
     """Single forward pass over `tar_paths` returning logits, offsets, and ground-truth metadata."""
     import torch
@@ -81,7 +87,7 @@ def collect_model_outputs(
         for batch in loader:
             imgs = batch["images"].to(device, non_blocking=(device == "cuda"))
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                out = model(imgs)
+                out = model.encode_overview(imgs) if is_active_zoom else model(imgs)
             logits_list.append(out["geocell_logits"].float().cpu().numpy())
             off_list.append(out["offsets"].float().cpu().numpy())
             lats.extend(float(x) for x in batch["lats"])
@@ -133,19 +139,19 @@ def evaluate_ensemble_on_tar(
     import torch
 
     t0 = time.perf_counter()
-    model_a, cfg_a = _load_stage1_from_checkpoint(ckpt_a, device=device)
+    model_a, cfg_a, is_az_a = _load_stage1_from_checkpoint(ckpt_a, device=device)
     out_a = collect_model_outputs(
         model_a, tar_paths, image_size=int(cfg_a.image_size or SIGLIP_IMAGE_SIZE),
-        batch_size=batch_size, num_workers=num_workers, device=device,
+        batch_size=batch_size, num_workers=num_workers, device=device, is_active_zoom=is_az_a,
     )
     del model_a
     if device == "cuda":
         torch.cuda.empty_cache()
 
-    model_b, cfg_b = _load_stage1_from_checkpoint(ckpt_b, device=device)
+    model_b, cfg_b, is_az_b = _load_stage1_from_checkpoint(ckpt_b, device=device)
     out_b = collect_model_outputs(
         model_b, tar_paths, image_size=int(cfg_b.image_size or SIGLIP_IMAGE_SIZE),
-        batch_size=batch_size, num_workers=num_workers, device=device,
+        batch_size=batch_size, num_workers=num_workers, device=device, is_active_zoom=is_az_b,
     )
     del model_b
     if device == "cuda":
