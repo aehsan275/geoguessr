@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from data.pack_blalexa import assign_blalexa_bucket, erp_to_rectilinear, iso3_to_iso2
+from data.pack_blalexa import _RotatingShardWriter, assign_blalexa_bucket, erp_to_rectilinear, iso3_to_iso2
 
 
 def test_iso3_to_iso2():
@@ -43,3 +43,15 @@ def test_assign_blalexa_bucket_is_deterministic_and_disjoint():
         assert b1 == b2
         seen[b1] += 1
     assert seen["val"] > 0 and seen["oof"] > 0 and seen["train"] > 0
+
+
+def test_rotating_shard_writer_rotates_cleanly(tmp_path):
+    writer = _RotatingShardWriter(tmp_path / "shards", "blalexa_train", max_frames_per_shard=3, gcs_prefix=None)
+    dummy = [(0, b"jpg0"), (90, b"jpg90")]
+    writer.write_views(dummy, {"id": "p1"})
+    writer.write_views(dummy, {"id": "p2"})
+    writer.close()
+    tars = sorted((tmp_path / "shards").glob("blalexa_train_*.tar"))
+    assert len(tars) == 2
+    assert writer.shards_closed == 2
+    assert writer.total_frames == 4

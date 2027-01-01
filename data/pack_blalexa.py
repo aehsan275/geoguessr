@@ -279,6 +279,73 @@ def _project_pano_worker(args: tuple[bytes, list[int], float, int, int]) -> list
         return []
 
 
+class _RotatingShardWriter:
+    """Write `(jpg, json)` pairs into rotating `.tar` shards, uploading & unlinking each when full."""
+
+    def __init__(
+        self,
+        out_dir: Path,
+        prefix: str,
+        max_frames_per_shard: int = 2000,
+        gcs_prefix: str | None = None,
+    ) -> None:
+        self.out_dir = out_dir
+        self.prefix = prefix
+        self.max_frames = max(1, int(max_frames_per_shard))
+        self.gcs_prefix = gcs_prefix.rstrip("/") if gcs_prefix else None
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.shard_idx = 0
+        self.frames_in_shard = 0
+        self.total_frames = 0
+        self.shards_closed = 0
+        self._tar: tarfile.TarFile | None = None
+        self._path: Path | None = None
+
+    def _open_next(self) -> None:
+        self._path = self.out_dir / f"{self.prefix}_{self.shard_idx:03d}.tar"
+        self._tar = tarfile.open(self._path, "w")
+        self.frames_in_shard = 0
+
+    def write_views(self, views: list[tuple[int, bytes]], meta_base: dict) -> int:
+        if not views:
+            return 0
+        written = 0
+        for yaw, jpg_out in views:
+            if self._tar is None:
+                self._open_next()
+            sid = f"{meta_base['id']}_h{yaw}"
+            meta = dict(meta_base)
+            meta["id"] = sid
+            meta["heading_deg"] = int(yaw)
+            _add_bytes_to_tar(self._tar, f"{sid}.jpg", jpg_out)
+            _add_bytes_to_tar(self._tar, f"{sid}.json", json.dumps(meta, separators=(",", ":")).encode("utf-8"))
+            self.frames_in_shard += 1
+            self.total_frames += 1
+            written += 1
+            if self.frames_in_shard >= self.max_frames:
+                self.flush_current()
+        return written
+
+    def flush_current(self) -> None:
+        if self._tar is None or self._path is None:
+            return
+        self._tar.close()
+        self._tar = None
+        if self.frames_in_shard > 0:
+            if self.gcs_prefix:
+                upload_file(self._path, self.gcs_prefix)
+                self._path.unlink(missing_ok=True)
+            self.shard_idx += 1
+            self.shards_closed += 1
+        else:
+            self._path.unlink(missing_ok=True)
+        self._path = None
+        self.frames_in_shard = 0
+
+    def close(self) -> None:
+        self.flush_current()
+
+
 def pack_blalexa_splits(
     geocells_path: Path,
     out_dir: Path,
@@ -291,17 +358,17 @@ def pack_blalexa_splits(
     val_max_panos: int = 750,
     oof_max_panos: int = 10_000,
     train_max_panos: int = 100_000,
-    num_train_shards: int = 100,
-    num_oof_shards: int = 20,
+    frames_per_shard: int = 2000,
     min_val_km: float = 1.0,
     max_shards: int = 0,
     max_wall_minutes: int = 0,
     seed: int = 42,
     workers: int = 0,
     extra_val_tars: list[Path] | None = None,
+    reuse_val_tar: Path | None = None,
     load_hf_gsv_vals: bool = True,
 ) -> dict:
-    """Download `blalexa` 360° panos, project rectilinear views, and write leak-free WebDataset tars."""
+    """Download `blalexa` 360° panos, project rectilinear views, and stream leak-free WebDataset tars."""
     t0 = time.perf_counter()
     num_workers = max(1, int(workers) if int(workers) > 0 else (os.cpu_count() or 1))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -317,9 +384,14 @@ def pack_blalexa_splits(
     rng = np.random.default_rng(seed)
     yaw_list = _headings_for_count(headings)
 
+    all_extra_vals = list(extra_val_tars or [])
+    if reuse_val_tar is not None:
+        all_extra_vals.append(reuse_val_tar)
+        val_max_panos = 0
+
     ext_panoids, ext_lats, ext_lons = _load_existing_val_exclusion(
         cache_dir=cache_dir,
-        extra_val_tars=extra_val_tars,
+        extra_val_tars=all_extra_vals,
         load_hf_gsv_vals=load_hf_gsv_vals,
     )
     all_val_panoids = set(ext_panoids)
@@ -334,15 +406,15 @@ def pack_blalexa_splits(
     if max_shards > 0:
         parquet_files = parquet_files[:max_shards]
 
-    # Pre-scan strategy: hold out blalexa val panoids first, then filter train/oof against all val sets.
-    # For single-pass streaming efficiency, track blalexa_val coordinates as encountered and rebuild
-    # the tree when new val panoids are added; also run exact post-check reporting.
-    blalexa_val_tar_path = out_dir / f"blalexa_val_{val_max_panos * len(yaw_list)}.tar"
-    val_tar = tarfile.open(blalexa_val_tar_path, "w")
-    train_paths = [train_dir / f"blalexa_train_{i:02d}.tar" for i in range(num_train_shards)]
-    oof_paths = [oof_dir / f"blalexa_oof_{i:02d}.tar" for i in range(num_oof_shards)]
-    train_tars = [tarfile.open(p, "w") for p in train_paths]
-    oof_tars = [tarfile.open(p, "w") for p in oof_paths]
+    gcs_prefix = gcs_out.rstrip("/") if gcs_out else None
+    blalexa_val_tar_path = out_dir / f"blalexa_val_{max(1, val_max_panos) * len(yaw_list)}.tar"
+    val_tar = tarfile.open(blalexa_val_tar_path, "w") if val_max_panos > 0 else None
+    train_writer = _RotatingShardWriter(
+        train_dir, "blalexa_train", max_frames_per_shard=frames_per_shard, gcs_prefix=f"{gcs_prefix}/train" if gcs_prefix else None
+    )
+    oof_writer = _RotatingShardWriter(
+        oof_dir, "blalexa_oof", max_frames_per_shard=frames_per_shard, gcs_prefix=f"{gcs_prefix}/oof" if gcs_prefix else None
+    )
 
     val_panos = 0
     oof_panos = 0
@@ -356,8 +428,6 @@ def pack_blalexa_splits(
     train_panoids_set: set[str] = set()
     oof_panoids_set: set[str] = set()
     blalexa_val_panoids_set: set[str] = set()
-    train_rr = 0
-    oof_rr = 0
 
     def _write_projected_views(
         tar_obj: tarfile.TarFile,
@@ -458,7 +528,7 @@ def pack_blalexa_splits(
             for (bucket, pid, meta_base, _), views in zip(pending, projected_list):
                 if not views:
                     continue
-                if bucket == "val":
+                if bucket == "val" and val_tar is not None:
                     cnt = _write_projected_views(val_tar, views, meta_base)
                     val_panos += 1
                     val_frames += cnt
@@ -468,17 +538,15 @@ def pack_blalexa_splits(
                     all_val_lons = np.append(all_val_lons, meta_base["longitude"])
                     added_val = True
                 elif bucket == "oof":
-                    cnt = _write_projected_views(oof_tars[oof_rr], views, meta_base)
+                    cnt = oof_writer.write_views(views, meta_base)
                     oof_panos += 1
                     oof_frames += cnt
                     oof_panoids_set.add(pid)
-                    oof_rr = (oof_rr + 1) % num_oof_shards
                 else:
-                    cnt = _write_projected_views(train_tars[train_rr], views, meta_base)
+                    cnt = train_writer.write_views(views, meta_base)
                     train_panos += 1
                     train_frames += cnt
                     train_panoids_set.add(pid)
-                    train_rr = (train_rr + 1) % num_train_shards
 
             if added_val:
                 _, ext_val_tree = build_val_exclusion_index(all_val_lats, all_val_lons, list(all_val_panoids))
@@ -487,23 +555,20 @@ def pack_blalexa_splits(
                 print(
                     f"[blalexa] {shard_idx + 1}/{len(parquet_files)} shards | "
                     f"val={val_panos}/{val_max_panos} oof={oof_panos}/{oof_max_panos} "
-                    f"train={train_panos}/{train_max_panos} workers={num_workers} ({time.perf_counter() - t0:.0f}s)",
+                    f"train={train_panos}/{train_max_panos} uploaded_train={train_writer.shards_closed} "
+                    f"uploaded_oof={oof_writer.shards_closed} workers={num_workers} ({time.perf_counter() - t0:.0f}s)",
                     flush=True,
                 )
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
-        val_tar.close()
-        for t in train_tars:
-            t.close()
-        for t in oof_tars:
-            t.close()
+        if val_tar is not None:
+            val_tar.close()
+        train_writer.close()
+        oof_writer.close()
 
-    if gcs_out:
-        prefix = gcs_out.rstrip("/")
-        upload_file(blalexa_val_tar_path, prefix)
-        upload_files_batch([p for p in train_paths if p.exists() and p.stat().st_size > 0], f"{prefix}/train", unlink=True)
-        upload_files_batch([p for p in oof_paths if p.exists() and p.stat().st_size > 0], f"{prefix}/oof", unlink=True)
+    if gcs_prefix and val_tar is not None and blalexa_val_tar_path.exists():
+        upload_file(blalexa_val_tar_path, gcs_prefix)
 
     manifest = {
         "repo_id": repo_id,
@@ -525,14 +590,15 @@ def pack_blalexa_splits(
         "dropped_spatial_total": dropped_spatial_total,
         "min_val_km_threshold": float(min_val_km),
         "min_val_km_verified": round(min_val_km_verified, 4) if np.isfinite(min_val_km_verified) else None,
-        "num_train_shards": num_train_shards,
-        "num_oof_shards": num_oof_shards,
+        "num_train_shards_written": train_writer.shards_closed,
+        "num_oof_shards_written": oof_writer.shards_closed,
+        "frames_per_shard": int(frames_per_shard),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
     manifest_path = out_dir / "blalexa_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    if gcs_out:
-        upload_file(manifest_path, gcs_out.rstrip("/"))
+    if gcs_prefix:
+        upload_file(manifest_path, gcs_prefix)
     return manifest
 
 
@@ -548,14 +614,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--val-max-panos", type=int, default=750)
     p.add_argument("--oof-max-panos", type=int, default=10_000)
     p.add_argument("--train-max-panos", type=int, default=100_000)
-    p.add_argument("--num-train-shards", type=int, default=100)
-    p.add_argument("--num-oof-shards", type=int, default=20)
+    p.add_argument("--frames-per-shard", type=int, default=2000)
     p.add_argument("--min-val-km", type=float, default=1.0)
     p.add_argument("--max-shards", type=int, default=0)
     p.add_argument("--max-wall-minutes", type=int, default=0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--skip-hf-gsv-vals", action="store_true")
+    p.add_argument("--reuse-val-tar", type=Path, default=None)
     p.add_argument("--extra-val-tar", type=Path, action="append", default=[])
     return p.parse_args(argv)
 
@@ -573,14 +639,14 @@ def main(argv: list[str] | None = None) -> None:
         val_max_panos=args.val_max_panos,
         oof_max_panos=args.oof_max_panos,
         train_max_panos=args.train_max_panos,
-        num_train_shards=args.num_train_shards,
-        num_oof_shards=args.num_oof_shards,
+        frames_per_shard=args.frames_per_shard,
         min_val_km=args.min_val_km,
         max_shards=args.max_shards,
         max_wall_minutes=args.max_wall_minutes,
         seed=args.seed,
         workers=args.workers,
         extra_val_tars=args.extra_val_tar,
+        reuse_val_tar=args.reuse_val_tar,
         load_hf_gsv_vals=not args.skip_hf_gsv_vals,
     )
     print(json.dumps(manifest, indent=2), flush=True)
