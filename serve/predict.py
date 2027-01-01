@@ -33,8 +33,8 @@ def predict_image(
     knn_tau_sim: float = 0.1,
     knn_top_k: int = 16,
     knn_temp: float = 1.0,
-    decode_mode: str = "argmax",
-    temperature: float = 1.0,
+    decode_mode: str = "bayes",
+    temperature: float = 0.85,
 ) -> dict:
     """Run 2-turn Active-Zoom V2 (+ optional FAISS kNN) inference on a single PIL image."""
     import torch
@@ -112,8 +112,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--knn-tau-sim", type=float, default=0.1)
     p.add_argument("--knn-top-k", type=int, default=16)
     p.add_argument("--knn-temp", type=float, default=1.0)
-    p.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
-    p.add_argument("--temperature", type=float, default=1.0)
+    p.add_argument("--decode-mode", choices=("argmax", "bayes"), default="bayes")
+    p.add_argument("--temperature", type=float, default=0.85)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     return p.parse_args(argv)
 

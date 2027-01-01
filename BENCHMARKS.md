@@ -163,6 +163,18 @@ Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_g
 2. **Stage 1 Instinct remains the primary coordinate predictor:** On `test_5000`, Stage 1 Instinct (`4,292.40`) beat even the tightest `val_200`-gated 4B VLM (`4,291.38` at `gate < 0.05`) because a 4B VLM's standalone geo-precision (`30.02%` country accuracy) cannot match a 1M+ road-trained `SigLIP-SO400M` (`84.56%`).
 3. **Final architecture:** Weight-souped `SigLIP-SO400M` (`P2F + P2G`) paired with 2-Turn Active-Zoom V2 (`CropLoRA` + zero-init residual fusion + GRPO) (`checkpoints/active_zoom_gsv_final/best.pt`, published at `aehsan/geoguessr-active-zoom`), served locally via `serve/web_app.py` and `serve/predict.py`.
 
+## Phase 6 Progression (High-Res `blalexa` + Bayes Decoding + `SigLIP-2-512` + Active-Zoom V3)
+
+| Step / Model | `acw_val_2998` / 5k (`Est / 25k`) | `Δ ACW` / 25k | `world_gsv_val_3000` / 5k (`Est / 25k`) | `Δ World` / 25k | `ACW` Median km | `World` Median km | `decode` ms/img |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Phase 2H Baseline (`argmax`, `T=1.0`, Stage 1 soup) | 4,464.06 (`22,320.3`) | — | 4,426.10 (`22,130.5`) | — | 105.58 km | 123.12 km | 0.13 ms |
+| **Step 1A: + Bayes Decode (`T=0.70`, `M=128`)** | 4,491.38 (`22,456.9`) | **+136.6** | **4,457.91** (**`22,289.5`**) | **+159.1** | **104.55 km** | **118.40 km** | 0.67 ms |
+| **Step 1A: + Bayes Decode (`T=0.85`, `M=128`, default)** | **4,494.32** (**`22,471.6`**) | **+151.3** | 4,454.67 (`22,273.4`) | **+142.9** | 106.18 km | 120.13 km | 0.73 ms |
+| Step 1A: + Bayes Decode (`T=1.00`, `M=128`) | 4,493.21 (`22,466.0`) | +145.8 | 4,452.44 (`22,262.2`) | +131.7 | 108.42 km | 122.94 km | 0.68 ms |
+| Step 1A: + Bayes Decode (`T=1.15`, `M=128`) | 4,491.50 (`22,457.5`) | +137.2 | 4,447.63 (`22,238.2`) | +107.7 | 110.80 km | 124.96 km | 0.68 ms |
+
+*(Raw JSON: `results/instinct/p6a_bayes_decode_ablation.json`. At `T=0.85`, `ACW recall@200km` jumped `68.55% → 72.08%` (`+3.53 pp`) and mean error dropped `371.84 → 348.82 km` (`-23.0 km`). On `World GSV` at `T=0.70`, `recall@200km` jumped `64.30% → 67.43%` (`+3.13 pp`) and median error dropped `123.12 → 118.40 km` (`-4.72 km`).)*
+
 ## Final Cloud Spend Summary (Phases 0–4)
 
 - **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).
