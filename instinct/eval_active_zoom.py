@@ -283,6 +283,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--max-samples", type=int, default=0)
+    parser.add_argument("--image-size", type=int, default=0, help="0 = auto from checkpoint config")
     parser.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -302,6 +303,9 @@ def main(argv: list[str] | None = None) -> None:
 
     table = load_geocell_table(args.geocells)
     az_model, _ = load_active_zoom_checkpoint(args.checkpoint, device=target_device)
+    eff_size = int(args.image_size) if args.image_size > 0 else int(
+        getattr(getattr(az_model.instinct, "config", None), "image_size", SIGLIP_IMAGE_SIZE)
+    )
     report = evaluate_active_zoom_on_tar(
         az_model,
         tar_paths,
@@ -310,6 +314,7 @@ def main(argv: list[str] | None = None) -> None:
         device=target_device,
         seed=args.seed,
         max_samples=args.max_samples,
+        image_size=eff_size,
         decode_mode=args.decode_mode,
         temperature=args.temperature,
     )
