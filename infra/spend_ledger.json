@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 334.0199,
+  "total_cad": 367.8083,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -470,6 +470,55 @@
       "elapsed_seconds": 840.0,
       "cost_cad": 0.7455,
       "timestamp_utc": "2027-01-01T09:56:14Z"
+    },
+    {
+      "label": "p6b-blalexa-stream-1024",
+      "machine_type": "e2-standard-8",
+      "elapsed_seconds": 5711.0,
+      "cost_cad": 0.383,
+      "timestamp_utc": "2027-01-01T11:46:09Z"
+    },
+    {
+      "label": "p6b-siglip2-chunk1-pdstandard-aborted",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 2400.0,
+      "cost_cad": 2.13,
+      "timestamp_utc": "2027-01-01T12:27:50Z"
+    },
+    {
+      "label": "p6b-siglip2-chunk1-ssd",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 16100.0,
+      "cost_cad": 14.2887,
+      "timestamp_utc": "2027-01-01T17:00:47Z"
+    },
+    {
+      "label": "p6b-siglip2-chunk2-oom",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 600.0,
+      "cost_cad": 0.5325,
+      "timestamp_utc": "2027-01-01T17:15:46Z"
+    },
+    {
+      "label": "p6b-siglip2-chunk2-v2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 17760.0,
+      "cost_cad": 15.762,
+      "timestamp_utc": "2027-01-01T22:22:36Z"
+    },
+    {
+      "label": "p6b-ensemble-eval-v1-loader-fix",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 120.0,
+      "cost_cad": 0.1065,
+      "timestamp_utc": "2027-01-01T22:35:57Z"
+    },
+    {
+      "label": "p6b-ensemble-eval-v2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 660.0,
+      "cost_cad": 0.5857,
+      "timestamp_utc": "2027-01-01T22:48:41Z"
     }
   ]
 }

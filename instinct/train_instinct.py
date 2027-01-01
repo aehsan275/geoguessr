@@ -7,6 +7,7 @@ import time
 import numpy as np
 
 from data.dataset import make_torch_dataloader
+from data.transforms import SIGLIP_IMAGE_SIZE
 from infra.budget import HARD_CAP_CAD, BudgetExceededError, BudgetWatchdog
 from infra.gcs import AsyncGCSUploader, download_file as download_file_from_gcs, upload_file as sync_file_to_gcs
 from instinct.active_zoom import expected_geoguessr_score_loss
@@ -69,6 +70,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out-dir", type=Path, default=Path("checkpoints/instinct_1m"))
     parser.add_argument("--gcs-out", default=None)
     parser.add_argument("--backbone", default=DEFAULT_BACKBONE)
+    parser.add_argument("--image-size", type=int, default=SIGLIP_IMAGE_SIZE)
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--grad-accum", type=int, default=2)
@@ -134,10 +136,12 @@ def train(args: argparse.Namespace) -> dict:
     summary_path = args.out_dir / "train_summary.json"
 
     shard_dirs = [args.shards_dir, *list(args.extra_shards_dir)]
+    glob_pats = [g.strip() for g in str(args.shard_glob).split(",") if g.strip()]
     train_shards = []
     for sdir in shard_dirs:
-        train_shards.extend(sorted(sdir.glob(args.shard_glob)))
-    train_shards = sorted(train_shards)
+        for pat in glob_pats:
+            train_shards.extend(sdir.glob(pat))
+    train_shards = sorted(set(train_shards))
     if not train_shards:
         raise FileNotFoundError(f"No {args.shard_glob} shards found in {shard_dirs}")
     if args.val_tar is not None:
@@ -165,6 +169,7 @@ def train(args: argparse.Namespace) -> dict:
     )
     cfg = InstinctConfig(
         backbone_name=args.backbone,
+        image_size=int(args.image_size),
         num_geocells=table.num_geocells,
         num_countries=table.num_countries,
         smooth_tau_km=args.smooth_tau_km,
@@ -220,6 +225,7 @@ def train(args: argparse.Namespace) -> dict:
         train_shards,
         batch_size=args.batch_size,
         train=True,
+        size=int(args.image_size),
         shuffle_buffer=args.shuffle_buffer,
         num_workers=args.num_workers,
         seed=args.seed,
@@ -255,6 +261,9 @@ def train(args: argparse.Namespace) -> dict:
             batch_size=args.batch_size,
             num_workers=min(2, args.num_workers),
             device=device,
+            decode_mode="bayes",
+            temperature=0.85,
+            image_size=int(args.image_size),
         )
         append_jsonl(log_path, {"event": "val", "epoch": epoch_idx, "step": global_step, **metrics})
         uploader.wait_all()

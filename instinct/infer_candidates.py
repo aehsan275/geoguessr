@@ -6,6 +6,7 @@ import numpy as np
 
 from common.geo import geoguessr_score, haversine_km
 from data.dataset import make_torch_dataloader
+from data.transforms import SIGLIP_IMAGE_SIZE
 from instinct.geo_targets import GeocellTable, decode_predictions, load_geocell_table
 from instinct.metrics import compute_geolocation_metrics
 from instinct.model import InstinctConfig, build_instinct_model
@@ -31,13 +32,19 @@ def evaluate_model_on_tar(
     top_k: int = 5,
     decode_mode: str = "argmax",
     temperature: float = 1.0,
+    image_size: int | None = None,
 ) -> tuple[dict, list[dict]]:
     """Run inference on packed `.tar` shards and return `(metrics, candidate_records)`."""
     import torch
 
     if temperature <= 0.0:
         raise ValueError(f"temperature must be positive, got {temperature}")
-    loader = make_torch_dataloader(tar_paths, batch_size=batch_size, train=False, num_workers=num_workers)
+    eff_size = int(image_size) if (image_size is not None and image_size > 0) else int(
+        getattr(getattr(model, "config", None), "image_size", SIGLIP_IMAGE_SIZE)
+    )
+    loader = make_torch_dataloader(
+        tar_paths, batch_size=batch_size, train=False, size=eff_size, num_workers=num_workers
+    )
     was_training = model.training
     model.eval()
     use_bf16 = device == "cuda" and torch.cuda.is_available() and torch.cuda.is_bf16_supported()
@@ -94,6 +101,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--geocells", type=Path, default=Path("data/splits/geocells.parquet"))
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--image-size", type=int, default=0, help="0 = auto from checkpoint config")
     parser.add_argument("--decode-mode", choices=("argmax", "bayes"), default="argmax")
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -127,6 +135,7 @@ def main(argv: list[str] | None = None) -> None:
         device=target_device,
         decode_mode=args.decode_mode,
         temperature=args.temperature,
+        image_size=args.image_size if args.image_size > 0 else None,
     )
     if args.out_metrics is not None:
         args.out_metrics.parent.mkdir(parents=True, exist_ok=True)
