@@ -20,6 +20,35 @@ def apply_openguessr_hud_crop(im: Image.Image) -> Image.Image:
     return im.crop((int(0.08 * w), int(0.08 * h), int(0.92 * w), int(0.68 * h)))
 
 
+def extract_multicrop_tiles(
+    im: Image.Image,
+    aspect_hi: float = 1.4,
+    aspect_lo: float = 0.7,
+) -> list[tuple[Image.Image, tuple[float, float, float, float]]]:
+    """Return 3 overlapping square crops for wide/tall uploads, else `[im]`."""
+    w, h = im.size
+    if w <= 0 or h <= 0:
+        return [(im, (0.0, 0.0, 1.0, 1.0))]
+    aspect = float(w) / float(h)
+    if aspect > aspect_hi:
+        side = h
+        max_x = max(0, w - side)
+        xs = [0, max_x // 2, max_x]
+        return [
+            (im.crop((x, 0, x + side, side)), (x / w, 0.0, (x + side) / w, 1.0))
+            for x in xs
+        ]
+    if aspect < aspect_lo:
+        side = w
+        max_y = max(0, h - side)
+        ys = [0, max_y // 2, max_y]
+        return [
+            (im.crop((0, y, side, y + side)), (0.0, y / h, 1.0, (y + side) / h))
+            for y in ys
+        ]
+    return [(im, (0.0, 0.0, 1.0, 1.0))]
+
+
 def predict_image(
     az_model,
     image: Image.Image,
@@ -43,20 +72,35 @@ def predict_image(
         raise ValueError(f"temperature must be positive, got {temperature}")
 
     work_im = apply_openguessr_hud_crop(image.convert("RGB")) if hud_crop else image.convert("RGB")
-    ov_t = torch.from_numpy(transform_image(work_im, train=False, size=image_size)).unsqueeze(0).to(device)
+    tiles = extract_multicrop_tiles(work_im)
+    if len(tiles) > 1:
+        tile_arr = np.stack([transform_image(t_im, train=False, size=image_size) for t_im, _ in tiles], axis=0)
+        ov_t = torch.from_numpy(tile_arr).to(device)
+    else:
+        ov_t = torch.from_numpy(transform_image(work_im, train=False, size=image_size)).unsqueeze(0).to(device)
     num_turns = max(1, int(getattr(az_model.az_config, "num_zoom_turns", 1)))
 
     az_model.eval()
     with torch.inference_mode():
         ov_out = az_model.encode_overview(ov_t)
-        h_state = ov_out["h_ov"]
-        logits = ov_out["geocell_logits"]
-        offsets = ov_out["offsets"]
+        if len(tiles) > 1:
+            center_idx = len(tiles) // 2
+            h_state = ov_out["h_ov"][center_idx : center_idx + 1]
+            patch_tokens = ov_out["patch_tokens"][center_idx : center_idx + 1]
+            logits = ov_out["geocell_logits"].mean(dim=0, keepdim=True)
+            offsets = ov_out["offsets"].mean(dim=0, keepdim=True)
+            h_ov_for_knn = h_state
+        else:
+            h_state = ov_out["h_ov"]
+            patch_tokens = ov_out["patch_tokens"]
+            logits = ov_out["geocell_logits"]
+            offsets = ov_out["offsets"]
+            h_ov_for_knn = ov_out["h_ov"]
 
         actions: list[int] = []
         prev_actions: list[int] | None = None
         for _ in range(num_turns):
-            p_logits = az_model.policy_logits(ov_out["patch_tokens"], logits, prev_actions=prev_actions)
+            p_logits = az_model.policy_logits(patch_tokens, logits, prev_actions=prev_actions)
             aid = int(p_logits.argmax(dim=-1).item())
             actions.append(aid)
             if aid == 0:
@@ -74,7 +118,7 @@ def predict_image(
         logits_np = logits.float().cpu().numpy()
         off_np = offsets.float().cpu().numpy()
         if index is not None and meta_gids is not None and knn_beta > 0.0:
-            h_norm = ov_out["h_ov"].float()
+            h_norm = h_ov_for_knn.float()
             h_norm = h_norm / h_norm.norm(dim=-1, keepdim=True).clamp_min(1e-8)
             sims, idxs = index.search(np.ascontiguousarray(h_norm.cpu().numpy(), dtype=np.float32), int(knn_top_k))
             blended_logp = blend_knn_logits(
@@ -96,6 +140,7 @@ def predict_image(
 
     dec = decode_predictions(probs, off_np, table, top_k=5, mode=decode_mode)[0]
     dec["actions"] = actions
+    dec["multicrop_tiles"] = len(tiles)
     return dec
 
 
