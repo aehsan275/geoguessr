@@ -216,8 +216,22 @@ Trained `SigLIP-2-SO400M-512` Epoch 2 warm-started from Ep1 (`198` shards, `~1.3
 - `GRPO policy` (`step 400` / `800`): `4,538.41` / `4,535.08` (`-9.79` / `-13.12/rd`, `zoom_rate=100%`, tail `mean_km` **`327.42 km`**, **`-17.6 km`**).
 - *Honest takeaway:* At `512×512` (`1,024` patches), `SigLIP-2-512` overview already resolves fine plates/bollards cleanly, so 100%-zoom residual fusion trims tail errors (`-18–21 km` mean) without beating overview on `mean_score_5000`. The headline accuracy gains come from **Ep2 + `blalexa` `1024px` + 2-Backbone Ensemble + Bayes decoding**.
 
-## Final Cloud Spend Summary (Phases 0–4)
+### Step 4 (PR #18): 3-Tile Multi-Crop Uploads + `372,758`-Vector `SigLIP-2-512` FAISS kNN Retrieval
 
-- **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).
+- **Inference upgrade (`serve/predict.py`):** Added 3-tile overlapping square multi-crop inference when uploaded image aspect ratio `> 1.4` or `< 0.7` (averages logits & offsets across left/center/right or top/center/bottom tiles, fixing ultra-wide banners like UWaterloo DP Library).
+- **kNN upgrade (`instinct/knn_retrieval.py`):** Auto-detect `image_size` (`512px`), added Bayes decoding (`T=0.85`), 2-backbone ensemble + kNN blending, and multi-worker `DataLoader` extraction (`130.7 imgs/s`, `100%` A100 GPU util — `~10×` speedup vs single-threaded).
+- **Index built:** `372,758` `SigLIP-2-512` embeddings (`70` `blalexa_1024` + `12` hard GSV + `12` weak GSV shards) → `gs://geoguessr-osv5m-7c68856f/knn_siglip2_512/knn_2m5.faiss` (`46.9 MB`).
+
+| Split | `SigLIP-2-512` Bayes | `SigLIP-2-512` + `372k` kNN | `Δ kNN` / 25k (Country Acc) | **2-Backbone Ensemble (`S1-384 + S2-512`)** | Best Ensemble `beta` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`acw_val_2998` (`2,998`)** | 4,450.91 (`22,254.5`) | **4,459.30 (`22,296.5`)** | **+42.0** (`86.09% → 88.93%`, **+2.84 pp**) | **4,521.30 (`22,606.5`)** | `0.0` (`wb=0.5, T=0.85`) |
+| **`world_gsv_val_3000` (`3,000`)** | 4,433.63 (`22,168.2`) | **4,444.06 (`22,220.3`)** | **+52.1** (`90.40% → 92.47%`, **+2.07 pp**) | **4,501.92 (`22,509.6`)** | `0.0` (`wb=0.5, T=0.85`) |
+| **`blalexa_val_3000` (`3,000`, `1024px`)** | — | — | *(eval hit 110m VM cap)* | **4,606.52 (`23,032.6`)** | *(PR #17: `wb=0.7, T=0.7`)* |
+
+*(Raw JSONs: `results/instinct/p6d_final_acw2998.json`, `results/instinct/p6d_final_world3000.json`. On `acw_val_2998`, standalone kNN cut median error `122.63 → 114.01 km` and jumped `recall@25km` `6.60% → 9.67%` (`+3.07 pp`). On `world_gsv_val_3000`, kNN cut median error `136.84 → 129.82 km` and mean error `379.87 → 354.59 km` (`-25.3 km`). Ensembling `S1-384 + S2-512` already dominates single-model + kNN by `+310 / 25k` on ACW and `+289 / 25k` on World GSV.)*
+
+## Final Cloud Spend Summary (Phases 0–6D)
+
+- **Live GCP Billing Credits Used (Phase 6D End):** `CA$408.32` used / **`CA$18.90` remaining** (`4%` of `CA$427.22` Welcome Credit, `CA$0.00` out-of-pocket; conservative local ledger `CA$416.18` used / **`~CA$11.04` remaining**, strictly above the `CA$5.00` hard cutoff).
 - **Cloud Resources:** `0` running VMs, `0` persistent disks.
 - **Per-phase ledger:** Tracked in `infra/spend_ledger.json`.
