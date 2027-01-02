@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 407.1183,
+  "total_cad": 410.3183,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -575,6 +575,13 @@
       "elapsed_seconds": 6300.0,
       "cost_cad": 5.59,
       "timestamp_utc": "2027-01-02T13:10:00Z"
+    },
+    {
+      "label": "p6d-knn-512-v1-singlethread-aborted",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 3600.0,
+      "cost_cad": 3.2,
+      "timestamp_utc": "2027-01-02T14:12:35Z"
     }
   ]
 }

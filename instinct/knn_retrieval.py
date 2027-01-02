@@ -51,52 +51,71 @@ def extract_overview_embeddings(
     device: str = "cuda",
     image_size: int = SIGLIP_IMAGE_SIZE,
     max_samples: int = 0,
+    num_workers: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Extract L2-normalized `h_ov` embeddings and `(geocell_id, lat, lon)` metadata from shards."""
+    import time
     import torch
 
     az_model.eval()
     assigner = GeocellAssigner(table)
     use_bf16 = device == "cuda" and torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+    eff_workers = int(num_workers) if (num_workers is not None and num_workers >= 0) else (8 if device == "cuda" else 0)
+    loader = make_torch_dataloader(
+        tar_paths,
+        batch_size=max(1, int(batch_size)),
+        train=False,
+        size=int(image_size),
+        num_workers=eff_workers,
+    )
 
     emb_chunks: list[np.ndarray] = []
     gid_chunks: list[np.ndarray] = []
     lat_chunks: list[np.ndarray] = []
     lon_chunks: list[np.ndarray] = []
-    batch_imgs, batch_metas = [], []
+    extracted = 0
+    next_log = 50_000
+    t0 = time.perf_counter()
 
-    def _flush() -> None:
-        if not batch_imgs:
-            return
-        arr = np.stack([transform_image(im, train=False, size=image_size) for im in batch_imgs], axis=0)
-        t = torch.from_numpy(arr).to(device)
-        with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-            ov_out = az_model.encode_overview(t)
-            h = ov_out["h_ov"].float()
-            h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-        emb_chunks.append(h.cpu().numpy().astype(np.float32))
+    with torch.inference_mode():
+        for batch in loader:
+            imgs = batch["images"].to(device, non_blocking=(device == "cuda"))
+            bsz = int(imgs.shape[0])
+            if max_samples > 0 and extracted + bsz > max_samples:
+                keep = max_samples - extracted
+                if keep <= 0:
+                    break
+                imgs = imgs[:keep]
+                lats = np.asarray([float(x) for x in batch["lats"][:keep]], dtype=np.float64)
+                lons = np.asarray([float(x) for x in batch["lons"][:keep]], dtype=np.float64)
+                countries = [str(x) for x in batch["countries"][:keep]]
+                bsz = keep
+            else:
+                lats = np.asarray([float(x) for x in batch["lats"]], dtype=np.float64)
+                lons = np.asarray([float(x) for x in batch["lons"]], dtype=np.float64)
+                countries = [str(x) for x in batch["countries"]]
 
-        lats = np.array([float(m["latitude"]) for m in batch_metas], dtype=np.float64)
-        lons = np.array([float(m["longitude"]) for m in batch_metas], dtype=np.float64)
-        countries = [str(m["country_iso2"]) for m in batch_metas]
-        gids, _, _ = assigner.assign_batch(lats, lons, countries)
-        gid_chunks.append(gids.astype(np.int32))
-        lat_chunks.append(lats.astype(np.float32))
-        lon_chunks.append(lons.astype(np.float32))
-        batch_imgs.clear()
-        batch_metas.clear()
-
-    for idx, (img, meta) in enumerate(iter_tar_samples(tar_paths)):
-        if max_samples > 0 and idx >= max_samples:
-            break
-        batch_imgs.append(img)
-        batch_metas.append(meta)
-        if len(batch_imgs) >= max(1, batch_size):
-            _flush()
-    _flush()
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                ov_out = az_model.encode_overview(imgs)
+                h = ov_out["h_ov"].float()
+                h = h / h.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+            emb_chunks.append(h.cpu().numpy().astype(np.float32))
+            gids, _, _ = assigner.assign_batch(lats, lons, countries)
+            gid_chunks.append(gids.astype(np.int32))
+            lat_chunks.append(lats.astype(np.float32))
+            lon_chunks.append(lons.astype(np.float32))
+            extracted += bsz
+            if extracted >= next_log:
+                dt = max(1e-6, time.perf_counter() - t0)
+                print(f"[knn build] extracted={extracted} elapsed={dt:.1f}s imgs/s={extracted / dt:.1f}", flush=True)
+                next_log += 50_000
+            if max_samples > 0 and extracted >= max_samples:
+                break
 
     if not emb_chunks:
         raise ValueError("No samples found in tar_paths for embedding extraction")
+    dt = max(1e-6, time.perf_counter() - t0)
+    print(f"[knn build] DONE extracted={extracted} elapsed={dt:.1f}s imgs/s={extracted / dt:.1f}", flush=True)
     return (
         np.concatenate(emb_chunks, axis=0),
         np.concatenate(gid_chunks, axis=0),
@@ -511,6 +530,7 @@ def main(argv: list[str] | None = None) -> None:
     p_b.add_argument("--out-dir", type=Path, default=Path("checkpoints/knn_2m5"))
     p_b.add_argument("--factory", default="IVF4096,PQ64")
     p_b.add_argument("--batch-size", type=int, default=128)
+    p_b.add_argument("--num-workers", type=int, default=-1, help="-1 = auto (8 on cuda, 0 on cpu)")
     p_b.add_argument("--image-size", type=int, default=0, help="0 = auto from checkpoint config")
     p_b.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
 
@@ -545,7 +565,8 @@ def main(argv: list[str] | None = None) -> None:
             for pat in patterns:
                 tar_paths.extend(sdir.glob(pat))
         embs, gids, lats, lons = extract_overview_embeddings(
-            az_model, sorted(set(tar_paths)), table, batch_size=args.batch_size, device=device, image_size=eff_size
+            az_model, sorted(set(tar_paths)), table, batch_size=args.batch_size, device=device,
+            image_size=eff_size, num_workers=(None if args.num_workers < 0 else args.num_workers),
         )
         faiss_path, meta_path = build_faiss_index(
             embs, gids, lats, lons, args.out_dir, factory_str=args.factory
