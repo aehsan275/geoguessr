@@ -195,6 +195,27 @@ Linearly interpolated Phase 2F (`instinct_gsv_2m_pro`) and Phase 2G (`instinct_g
 
 *(Raw JSONs: `results/instinct/p6b_ensemble_acw2998.json`, `results/instinct/p6b_ensemble_world3000.json`, `results/instinct/p6b_ensemble_blalexa3000.json`. Note `blalexa` `wb=0.50, T=0.85` hit `4,568.78` (`22,843.9/25k`) with **`83.36 km` median** and **`80.60%` top-1 country** (+6.93 pp vs baseline). All-time highs across ALL 3 held-out splits!)*
 
+### Step 3 (PR #17): `SigLIP-2-SO400M-512` Epoch 2 (Hard+Weak+`blalexa` `1024px`) + Soup + 2-Backbone Ensemble + Active-Zoom V3
+
+Trained `SigLIP-2-SO400M-512` Epoch 2 warm-started from Ep1 (`198` shards, `~1.38M` frames, `hard_mining_alpha=2.5`, `geo_loss_weight=0.5`, cosine decay to `step 10,450 / 10,750`). Standalone raw `argmax` on `acw_val_2998` climbed monotonically from `4,270.99` (`step 1,500`) → `4,316.97` (`3,000`) → `4,389.60` (`6,000`) → `4,425.76` (`7,500`) → `4,437.87` (`8,742`) → **`4,450.77` (`10,000`, `+311.5 / 25k` vs Ep1 `4,388.48`)**.
+
+**Model Soup Selection (`acw_val_2998`, Bayes `T=0.85`):** `alpha=1.00` (Ep2 final) **`4,450.91`** edged out `0.80` (`4,450.89`), `0.65` (`4,446.78`), and `0.50` (`4,441.93`) → `checkpoints/instinct_siglip2_512_soup/best.pt`.
+
+| Split | Phase 2H Baseline (`argmax`) | PR #16 (`S1-384 + S2-512 Ep1`) | **PR #17 (`S1-384 + S2-512 Ep2`)** | **`Δ` vs PR #16 / 25k** | **Total `Δ` vs Baseline / 25k** | Med / Mean km | Top-1 / Top-5 Country |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`acw_val_2998` (`2,998`)** | 4,464.06 (`22,320.3`) | 4,501.11 (`22,505.6`) | **4,521.30 (`22,606.5`)** (`wb=0.50, T=0.85`) | **+100.9** | **+286.2** | **104.98** / **316.58 km** | **88.36%** / **93.96%** |
+| **`world_gsv_val_3000` (`3,000`)** | 4,426.10 (`22,130.5`) | 4,468.43 (`22,342.1`) | **4,501.92 (`22,509.6`)** (`wb=0.50, T=0.85`) | **+167.5** | **+379.1** | **119.03** / **291.24 km** | **91.67%** / **96.17%** |
+| **`blalexa_val_3000` (`3,000`, `1024px`)** | 4,351.28 (`21,756.4`) | 4,571.58 (`22,857.9`) | **4,606.52 (`23,032.6`)** (`wb=0.70, T=0.70`) | **+174.7** | **+1,276.2** | **75.39** / **249.36 km** | **82.27%** / **90.17%** |
+
+*(Raw JSONs: `results/instinct/p6c_soup_selection.json`, `results/instinct/p6c_ensemble_{acw2998,world3000,blalexa3000}.json`. On `blalexa_val_3000`, `recall@25km` hit **`17.40%`**, `recall@200km` **`79.20%`**, `recall@750km` **`95.87%`**, and `mean_km` fell **-57%** from `579.18 km` baseline to **`249.36 km`**.)*
+
+**High-Res 2-Turn Active-Zoom V3 Ablation (`SigLIP-2-512` + `CropLoRA r=16/6`, `blalexa_val_3000` 1k subset, raw `argmax`):**
+- `fusion-sft` (`1,000` steps, `CA$0.90`) → `grpo` (`800` steps, `CA$2.29`), trained on `blalexa_1024` OOF + 4 GSV OOF shards (`results/instinct/p6c_az3_summary.json`).
+- Locked `overview`: **`4,548.20 / 5k`** (`22,741.0 / 25k`, `71.23 km` med, `345.01 km` mean, `84.5%` ctry, `22.8%` @ 25 km).
+- `salient_crop` (`step 800`): `4,543.87 / 5k` (`-4.33/rd`, tail `mean_km` **`323.75 km`**, **`-21.3 km`**).
+- `GRPO policy` (`step 400` / `800`): `4,538.41` / `4,535.08` (`-9.79` / `-13.12/rd`, `zoom_rate=100%`, tail `mean_km` **`327.42 km`**, **`-17.6 km`**).
+- *Honest takeaway:* At `512×512` (`1,024` patches), `SigLIP-2-512` overview already resolves fine plates/bollards cleanly, so 100%-zoom residual fusion trims tail errors (`-18–21 km` mean) without beating overview on `mean_score_5000`. The headline accuracy gains come from **Ep2 + `blalexa` `1024px` + 2-Backbone Ensemble + Bayes decoding**.
+
 ## Final Cloud Spend Summary (Phases 0–4)
 
 - **Live GCP Billing Credits Used (Training End):** `CA$327.63` used / `CA$99.59` remaining of `CA$427.22` Welcome Credit (`CA$0.00` out-of-pocket).
