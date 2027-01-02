@@ -1,0 +1,80 @@
+{
+  "job": "p6c-az3-512",
+  "base_checkpoint": "gs://geoguessr-osv5m-7c68856f/checkpoints/instinct_siglip2_512_soup/best.pt",
+  "sft_checkpoint": "gs://geoguessr-osv5m-7c68856f/checkpoints/az3_sft/best.pt",
+  "grpo_checkpoint": "gs://geoguessr-osv5m-7c68856f/checkpoints/active_zoom_siglip2_512/best.pt",
+  "eval_note": "Eval on blalexa_val_3000 1k subset (raw argmax) recorded directly in fusion-sft_log.jsonl and grpo_log.jsonl. Full 3k post-training eval was terminated after unattended-upgrades updated NVIDIA driver 580.196 mid-run causing NVML mismatch.",
+  "stages": {
+    "fusion_sft": {
+      "steps": 1000,
+      "best_val_score": 4539.2,
+      "elapsed_s": 998.82,
+      "est_run_cad": 0.8996,
+      "aborted_for_budget": false
+    },
+    "grpo": {
+      "steps": 800,
+      "best_val_score": 4538.41,
+      "elapsed_s": 2567.88,
+      "est_run_cad": 2.2914,
+      "aborted_for_budget": false
+    }
+  },
+  "blalexa_val_1000_argmax": {
+    "overview_locked": {
+      "count": 1000,
+      "mean_score_5000": 4548.2,
+      "mean_score_25000": 22741.0,
+      "median_km": 71.23,
+      "mean_km": 345.01,
+      "country_acc": 0.845,
+      "recall_25km": 0.228,
+      "recall_200km": 0.749,
+      "recall_750km": 0.944,
+      "top5_country_acc": 0.89,
+      "top5_min_km_median": 37.44
+    },
+    "fusion_sft_step500_salient_crop": {
+      "count": 1000,
+      "mean_score_5000": 4539.2,
+      "mean_score_25000": 22696.02,
+      "median_km": 77.16,
+      "mean_km": 332.59,
+      "country_acc": 0.833,
+      "delta_vs_overview": -9.0
+    },
+    "grpo_step400_policy": {
+      "count": 1000,
+      "mean_score_5000": 4538.41,
+      "mean_score_25000": 22692.04,
+      "median_km": 78.97,
+      "mean_km": 327.42,
+      "country_acc": 0.833,
+      "policy_zoom_rate": 1.0,
+      "policy_turn2_zoom_rate": 1.0,
+      "policy_zoom_help_rate": 0.479,
+      "delta_vs_overview": -9.79
+    },
+    "grpo_step800_salient_crop": {
+      "count": 1000,
+      "mean_score_5000": 4543.87,
+      "mean_score_25000": 22719.36,
+      "median_km": 78.72,
+      "mean_km": 323.75,
+      "country_acc": 0.832,
+      "delta_vs_overview": -4.33
+    },
+    "grpo_step800_policy": {
+      "count": 1000,
+      "mean_score_5000": 4535.08,
+      "mean_score_25000": 22675.4,
+      "median_km": 79.27,
+      "mean_km": 328.14,
+      "country_acc": 0.837,
+      "policy_zoom_rate": 1.0,
+      "policy_turn2_zoom_rate": 1.0,
+      "policy_zoom_help_rate": 0.474,
+      "delta_vs_overview": -13.12
+    }
+  }
+}

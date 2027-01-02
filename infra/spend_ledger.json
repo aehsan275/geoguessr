@@ -1,6 +1,6 @@
 {
   "hard_cap_cad": 400.0,
-  "total_cad": 367.8083,
+  "total_cad": 407.1183,
   "entries": [
     {
       "label": "phase-1a-part2-eval-pack-and-smoke",
@@ -519,6 +519,62 @@
       "elapsed_seconds": 660.0,
       "cost_cad": 0.5857,
       "timestamp_utc": "2027-01-01T22:48:41Z"
+    },
+    {
+      "label": "p6c-siglip2-ep2-c1",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 14450.0,
+      "cost_cad": 12.82,
+      "timestamp_utc": "2027-01-02T02:53:47Z"
+    },
+    {
+      "label": "p6c-siglip2-ep2-c2",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 14500.0,
+      "cost_cad": 12.87,
+      "timestamp_utc": "2027-01-02T06:59:13Z"
+    },
+    {
+      "label": "p6c-siglip2-ep2-c3-preempted-step9000",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 2700.0,
+      "cost_cad": 2.4,
+      "timestamp_utc": "2027-01-02T08:58:21Z"
+    },
+    {
+      "label": "p6c-siglip2-ep2-c3b-final-step10450",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 5140.0,
+      "cost_cad": 4.56,
+      "timestamp_utc": "2027-01-02T10:44:33Z"
+    },
+    {
+      "label": "p6c-soup-eval",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 930.0,
+      "cost_cad": 0.83,
+      "timestamp_utc": "2027-01-02T11:04:06Z"
+    },
+    {
+      "label": "p6c-az3-512-v1-oof-path-typo",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 110.0,
+      "cost_cad": 0.1,
+      "timestamp_utc": "2027-01-02T11:06:21Z"
+    },
+    {
+      "label": "p6c-az3-512-v2-hardcap400-clamp",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 160.0,
+      "cost_cad": 0.14,
+      "timestamp_utc": "2027-01-02T11:19:12Z"
+    },
+    {
+      "label": "p6c-az3-512-fusion-sft-and-grpo",
+      "machine_type": "a2-highgpu-1g",
+      "elapsed_seconds": 6300.0,
+      "cost_cad": 5.59,
+      "timestamp_utc": "2027-01-02T13:10:00Z"
     }
   ]
 }
